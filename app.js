@@ -108,18 +108,6 @@
     playerEpNav: document.getElementById('player-ep-nav'),
     btnPrevEp: document.getElementById('btn-prev-ep'),
     btnNextEp: document.getElementById('btn-next-ep'),
-    // Settings modal
-    btnSources: document.getElementById('btn-sources'),
-    settingsModal: document.getElementById('settings-modal'),
-    settingsClose: document.getElementById('settings-close'),
-    tmdbKeyForm: document.getElementById('tmdb-key-form'),
-    tmdbKeyInput: document.getElementById('tmdb-key-input'),
-    btnClearTmdb: document.getElementById('btn-clear-tmdb'),
-    customForm: document.getElementById('custom-stream-form'),
-    customTitle: document.getElementById('custom-title'),
-    customUrl: document.getElementById('custom-url'),
-    customType: document.getElementById('custom-type'),
-    btnClearHistory: document.getElementById('btn-clear-history'),
     // Toast
     toast: document.getElementById('toast')
   };
@@ -411,7 +399,7 @@
           <p>${
             state.view === 'mylist'
               ? 'Tap the bookmark icon on any poster to save it here.'
-              : 'Try a different search term, switch categories, or add a custom stream from Settings.'
+              : 'Try a different search term or switch categories.'
           }</p>
         </div>
       `;
@@ -1007,24 +995,6 @@
     renderCatalog();
   }
 
-  function openSettings() {
-    dom.settingsModal.hidden = false;
-    document.body.style.overflow = 'hidden';
-    history.pushState({ view: state.view, modal: 'settings' }, '', '#settings');
-  }
-
-  function closeSettings({ fromPopstate = false, skipHistory = false } = {}) {
-    if (dom.settingsModal.hidden) return;
-    if (!fromPopstate && !skipHistory && history.state?.modal === 'settings') {
-      history.back();
-      return;
-    }
-    dom.settingsModal.hidden = true;
-    if (dom.playerModal.hidden && dom.detailModal.hidden) {
-      document.body.style.overflow = '';
-    }
-  }
-
   function setView(view, { push = true } = {}) {
     const prevView = state.view;
     dom.navLinks.forEach((l) => l.classList.toggle('active', l.dataset.view === view));
@@ -1087,9 +1057,6 @@
     }
     if (!dom.detailModal.hidden && targetModal !== 'detail') {
       closeDetail({ fromPopstate: true });
-    }
-    if (!dom.settingsModal.hidden && targetModal !== 'settings') {
-      closeSettings({ fromPopstate: true });
     }
 
     if (state.view !== targetView || state.query) {
@@ -1212,7 +1179,7 @@
   window.addEventListener('keydown', (e) => {
     const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
 
-    if (e.key === '/' && !inInput && dom.playerModal.hidden && dom.detailModal.hidden && dom.settingsModal.hidden) {
+    if (e.key === '/' && !inInput && dom.playerModal.hidden && dom.detailModal.hidden) {
       e.preventDefault();
       dom.searchInput.focus();
       return;
@@ -1221,7 +1188,6 @@
     if (e.key === 'Escape') {
       if (!dom.playerModal.hidden) closePlayer();
       else if (!dom.detailModal.hidden) closeDetail();
-      else if (!dom.settingsModal.hidden) closeSettings();
       return;
     }
 
@@ -1240,86 +1206,6 @@
         else dom.videoEl.requestFullscreen?.().catch(() => {});
       }
     }
-  });
-
-  // Settings / TMDB Key / Add Custom Stream
-  dom.btnSources.addEventListener('click', () => {
-    dom.tmdbKeyInput.value = window.CINELOOMTV_TMDB.getApiKey();
-    openSettings();
-  });
-  dom.settingsClose.addEventListener('click', () => closeSettings());
-  dom.settingsModal.addEventListener('click', (e) => {
-    if (e.target === dom.settingsModal) closeSettings();
-  });
-
-  dom.tmdbKeyForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    window.CINELOOMTV_TMDB.setLocalApiKey(dom.tmdbKeyInput.value);
-    closeSettings();
-    loadTmdbCatalog({ showFeedback: true });
-  });
-
-  dom.btnClearTmdb.addEventListener('click', () => {
-    window.CINELOOMTV_TMDB.setLocalApiKey('');
-    dom.tmdbKeyInput.value = '';
-    state.tmdbHome = null;
-    state.tmdbSearchResults = null;
-    state.catalog = [...loadJson(STORAGE_KEYS.CUSTOM, []), ...window.CINELOOMTV_CATALOG];
-    closeSettings();
-    renderHero();
-    renderCatalog();
-    showToast('Cleared local TMDB key');
-  });
-
-  dom.customForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const title = dom.customTitle.value.trim();
-    const url = dom.customUrl.value.trim();
-    const type = dom.customType.value;
-    if (!title || !url) return;
-
-    const newItem = {
-      id: `custom-${Date.now()}`,
-      title,
-      type,
-      featured: false,
-      trending: true,
-      year: new Date().getFullYear(),
-      rating: 8.0,
-      duration: 'Custom',
-      director: 'User Added',
-      genres: ['Custom Stream'],
-      license: 'User Provided',
-      overview: `Custom ad-free stream loaded from ${url}`,
-      poster: makePosterSvg(title.slice(0, 18), 'CUSTOM STREAM', '#18181b', '#09090b', '#e50914'),
-      backdrop: makeBackdropSvg(title, '#18181b', '#09090b', '#e50914'),
-      sources: [
-        {
-          label: url.includes('.m3u8') ? 'Custom HLS' : 'Custom Direct',
-          type: url.includes('.m3u8') ? 'hls' : 'mp4',
-          url
-        }
-      ]
-    };
-
-    state.catalog.unshift(newItem);
-    const customList = loadJson(STORAGE_KEYS.CUSTOM, []);
-    customList.unshift(newItem);
-    saveJson(STORAGE_KEYS.CUSTOM, customList);
-
-    dom.customForm.reset();
-    closeSettings({ skipHistory: true });
-    renderCatalog();
-    showToast(`Added “${title}”`);
-    openPlayer(newItem, 0, 0, { replaceHistory: true });
-  });
-
-  dom.btnClearHistory.addEventListener('click', () => {
-    state.progress = {};
-    saveJson(STORAGE_KEYS.PROGRESS, {});
-    closeSettings();
-    renderCatalog();
-    showToast('Watch history cleared');
   });
 
   async function loadTmdbCatalog({ showFeedback = false } = {}) {
