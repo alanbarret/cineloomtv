@@ -832,6 +832,7 @@
 
     const video = dom.videoEl;
     const iframe = dom.embedEl;
+    const playerFooter = dom.playerShell.querySelector('.player-footer');
 
     if (source.type === 'iframe') {
       video.pause();
@@ -841,6 +842,7 @@
       dom.playerSpeed.hidden = true;
       dom.btnSkipBack.hidden = true;
       dom.btnSkipFwd.hidden = true;
+      if (playerFooter) playerFooter.hidden = dom.playerEpNav.hidden;
 
       let loaded = false;
       iframe.onload = () => {
@@ -869,6 +871,7 @@
     dom.playerSpeed.hidden = false;
     dom.btnSkipBack.hidden = false;
     dom.btnSkipFwd.hidden = false;
+    if (playerFooter) playerFooter.hidden = false;
 
     if (sources.length > 1) {
       state.player.loadTimeout = setTimeout(() => {
