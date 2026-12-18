@@ -6,7 +6,8 @@
     MY_LIST_ITEMS: 'cineloomtv_mylist_items_v1',
     PROGRESS: 'cineloomtv_progress_v1',
     CUSTOM: 'cineloomtv_custom_v1',
-    FAILED_SERVERS: 'cineloomtv_failed_servers_v1'
+    FAILED_SERVERS: 'cineloomtv_failed_servers_v1',
+    FAV_SERVER: 'cineloomtv_fav_server_v1'
   };
 
   const SOURCE_TIMEOUT_MS = 8000;
@@ -26,6 +27,7 @@
     myList: loadJson(STORAGE_KEYS.MY_LIST, []),
     myListItems: loadJson(STORAGE_KEYS.MY_LIST_ITEMS, {}),
     progress: loadJson(STORAGE_KEYS.PROGRESS, {}),
+    favServer: loadJson(STORAGE_KEYS.FAV_SERVER, ''),
     activeDetail: null,
     player: {
       item: null,
@@ -86,13 +88,18 @@
     detailEpisodesWrap: document.getElementById('detail-episodes-wrap'),
     detailSeasonSelect: document.getElementById('detail-season-select'),
     detailEpisodesList: document.getElementById('detail-episodes-list'),
-    // Player modal
+    // Watch page / Player overlay
     playerModal: document.getElementById('player-modal'),
+    playerAmbient: document.getElementById('player-ambient'),
     playerShell: document.getElementById('player-shell'),
+    playerDirectBar: document.getElementById('player-direct-bar'),
     playerTitle: document.getElementById('player-title'),
     playerSubtitle: document.getElementById('player-subtitle'),
     playerServerSwitcher: document.getElementById('player-server-switcher'),
     btnServerDown: document.getElementById('btn-server-down'),
+    btnPlayerInfo: document.getElementById('btn-player-info'),
+    playerWatchlistBtn: document.getElementById('player-watchlist-btn'),
+    playerShareBtn: document.getElementById('player-share-btn'),
     playerSpeed: document.getElementById('player-speed'),
     videoEl: document.getElementById('video-element'),
     embedEl: document.getElementById('embed-element'),
@@ -708,20 +715,136 @@
       });
   }
 
+  function getSourceKey(src) {
+    return src.id || src.label;
+  }
+
+  function toggleFavoriteServer(src) {
+    const key = getSourceKey(src);
+    if (state.favServer === key) {
+      state.favServer = '';
+      saveJson(STORAGE_KEYS.FAV_SERVER, '');
+      showToast(`Removed “${src.label}” from favorite`);
+    } else {
+      state.favServer = key;
+      saveJson(STORAGE_KEYS.FAV_SERVER, key);
+      showToast(`Starred “${src.label}” — it will load first`);
+    }
+    renderServerGrid();
+  }
+
   function getActiveMediaSources() {
     const { item, seasonIdx, episodeIdx } = state.player;
     if (!item) return [];
-    const directSources =
+    const directSources = (
       item.seasons && item.seasons[seasonIdx] && Array.isArray(item.seasons[seasonIdx].episodes)
         ? item.seasons[seasonIdx].episodes[episodeIdx]?.sources || []
-        : item.sources || [];
-    const configuredEmbeds = buildConfiguredEmbedSources(item, seasonIdx, episodeIdx);
-    const trailerList = item.trailerSource ? [item.trailerSource] : [];
+        : item.sources || []
+    ).map((s, i) => ({
+      id: s.id || `direct-${i + 1}`,
+      badge: 'AD-FREE',
+      badgeTone: 'green',
+      ...s
+    }));
+    const configuredEmbeds = buildConfiguredEmbedSources(item, seasonIdx, episodeIdx).map((s) => ({
+      badge: s.badge || 'HD',
+      badgeTone: s.badge === 'AD-FREE' || s.badge === 'ADS FREE' ? 'green' : 'gold',
+      ...s
+    }));
+    const trailerList = item.trailerSource
+      ? [{ badge: 'AD-FREE', badgeTone: 'green', ...item.trailerSource }]
+      : [];
 
-    if (item.isTmdb) {
-      return [...configuredEmbeds, ...directSources, ...trailerList];
+    const combined = item.isTmdb
+      ? [...configuredEmbeds, ...directSources, ...trailerList]
+      : [...directSources, ...configuredEmbeds, ...trailerList];
+
+    if (state.favServer) {
+      const favIdx = combined.findIndex((s) => getSourceKey(s) === state.favServer);
+      if (favIdx > 0) {
+        const [fav] = combined.splice(favIdx, 1);
+        combined.unshift(fav);
+      }
     }
-    return [...directSources, ...configuredEmbeds, ...trailerList];
+    return combined;
+  }
+
+  function updatePlayerWatchlistButton() {
+    const item = state.player.item;
+    if (!item || !dom.playerWatchlistBtn) return;
+    const saved = isInMyList(item.id);
+    dom.playerWatchlistBtn.classList.toggle('saved', saved);
+    dom.playerWatchlistBtn.querySelector('span').textContent = saved ? 'In My List' : 'My List';
+  }
+
+  function renderServerGrid() {
+    const sources = getActiveMediaSources();
+    const activeIdx = state.player.sourceIdx;
+
+    dom.playerServerSwitcher.innerHTML = '';
+    sources.forEach((src, idx) => {
+      const key = getSourceKey(src);
+      const isFav = state.favServer === key;
+
+      const card = document.createElement('div');
+      card.className = `server-card ${idx === activeIdx ? 'active' : ''}`;
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+
+      const badgeHtml = src.badge
+        ? `<span class="server-badge ${src.badgeTone === 'green' ? 'server-badge-green' : 'server-badge-gold'}">${escapeHtml(src.badge)}</span>`
+        : '';
+
+      card.innerHTML = `
+        <div class="server-card-left">
+          <span class="server-rack-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/>
+              <line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>
+            </svg>
+          </span>
+          <span class="server-name">${escapeHtml(src.label)}</span>
+          ${badgeHtml}
+        </div>
+        <button class="server-star-btn ${isFav ? 'starred' : ''}" type="button" aria-label="${isFav ? 'Unstar favorite server' : 'Star as favorite server'}" title="${isFav ? 'Favorite server' : 'Star to always load first'}">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="${isFav ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+          </svg>
+        </button>
+      `;
+
+      card.querySelector('.server-star-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleFavoriteServer(src);
+      });
+
+      const selectSource = () => {
+        if (state.player.sourceIdx === idx) return;
+        const currentTime = !dom.videoEl.hidden ? dom.videoEl.currentTime || 0 : 0;
+        state.player.sourceIdx = idx;
+        showToast(`Switched to ${src.label}`);
+        loadCurrentMedia();
+        if (currentTime > 2 && src.type !== 'iframe') {
+          dom.videoEl.addEventListener(
+            'loadedmetadata',
+            () => {
+              dom.videoEl.currentTime = currentTime;
+            },
+            { once: true }
+          );
+        }
+      };
+
+      card.addEventListener('click', selectSource);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectSource();
+        }
+      });
+
+      dom.playerServerSwitcher.appendChild(card);
+    });
   }
 
   function clearSourceTimeout() {
@@ -775,6 +898,11 @@
     const sources = getActiveMediaSources();
     const source = sources[sourceIdx] || sources[0];
 
+    if (dom.playerAmbient) {
+      dom.playerAmbient.style.backgroundImage = item.backdrop ? `url("${item.backdrop}")` : '';
+    }
+    updatePlayerWatchlistButton();
+
     dom.playerTitle.textContent = item.title;
     if (item.seasons) {
       const season = item.seasons[seasonIdx];
@@ -786,15 +914,14 @@
       dom.btnPrevEp.disabled = episodeIdx <= 0;
       dom.btnNextEp.disabled = !Array.isArray(season?.episodes) || episodeIdx >= season.episodes.length - 1;
     } else {
-      dom.playerSubtitle.textContent = `${item.year} · ${item.genres.join(' / ')} · ${
-        source?.type === 'iframe' ? source.label : 'Ad-Free Direct Stream'
-      }`;
+      dom.playerSubtitle.textContent = `${item.year} · ${item.genres.join(' / ')}`;
       dom.playerEpNav.hidden = true;
     }
 
     if (!source) {
       dom.playerServerSwitcher.innerHTML = '';
       dom.btnServerDown.hidden = true;
+      dom.playerDirectBar.hidden = true;
       dom.videoEl.hidden = true;
       dom.embedEl.hidden = true;
       showStatus('No embed server configured — set EMBED_SERVERS in GitHub Variables.');
@@ -802,47 +929,20 @@
     }
 
     dom.btnServerDown.hidden = sources.length <= 1;
-
-    dom.playerServerSwitcher.innerHTML = '';
-    sources.forEach((src, idx) => {
-      const btn = document.createElement('button');
-      btn.className = `server-btn ${idx === sourceIdx ? 'active' : ''}`;
-      btn.textContent = src.label;
-      btn.addEventListener('click', () => {
-        if (state.player.sourceIdx === idx) return;
-        const currentTime = !dom.videoEl.hidden ? dom.videoEl.currentTime || 0 : 0;
-        state.player.sourceIdx = idx;
-        showToast(`Switched to ${src.label}`);
-        loadCurrentMedia();
-        if (currentTime > 2 && src.type !== 'iframe') {
-          dom.videoEl.addEventListener(
-            'loadedmetadata',
-            () => {
-              dom.videoEl.currentTime = currentTime;
-            },
-            { once: true }
-          );
-        }
-      });
-      dom.playerServerSwitcher.appendChild(btn);
-    });
+    renderServerGrid();
 
     destroyHls();
     showStatus(`Loading ${source.label}…`);
 
     const video = dom.videoEl;
     const iframe = dom.embedEl;
-    const playerFooter = dom.playerShell.querySelector('.player-footer');
 
     if (source.type === 'iframe') {
       video.pause();
       video.removeAttribute('src');
       video.hidden = true;
       iframe.hidden = false;
-      dom.playerSpeed.hidden = true;
-      dom.btnSkipBack.hidden = true;
-      dom.btnSkipFwd.hidden = true;
-      if (playerFooter) playerFooter.hidden = dom.playerEpNav.hidden;
+      dom.playerDirectBar.hidden = true;
 
       let loaded = false;
       iframe.onload = () => {
@@ -868,10 +968,7 @@
     iframe.src = 'about:blank';
     iframe.hidden = true;
     video.hidden = false;
-    dom.playerSpeed.hidden = false;
-    dom.btnSkipBack.hidden = false;
-    dom.btnSkipFwd.hidden = false;
-    if (playerFooter) playerFooter.hidden = false;
+    dom.playerDirectBar.hidden = false;
 
     if (sources.length > 1) {
       state.player.loadTimeout = setTimeout(() => {
@@ -1130,6 +1227,42 @@
   });
 
   dom.btnServerDown.addEventListener('click', () => switchToNextSource('manual'));
+  dom.btnPlayerInfo.addEventListener('click', () => {
+    const item = state.player.item;
+    if (!item) return;
+    closePlayer({ fromPopstate: true });
+    openDetail(item);
+  });
+  dom.playerWatchlistBtn.addEventListener('click', () => {
+    const item = state.player.item;
+    if (!item) return;
+    toggleMyList(item.id, item);
+    updatePlayerWatchlistButton();
+  });
+  dom.playerShareBtn.addEventListener('click', async () => {
+    const item = state.player.item;
+    if (!item) return;
+    const shareUrl = window.location.href;
+    const shareData = {
+      title: `${item.title} — CineloomTV`,
+      text: `Watch ${item.title} on CineloomTV`,
+      url: shareUrl
+    };
+    if (navigator.share) {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch {
+        // user canceled or unsupported
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('Link copied to clipboard');
+    } catch {
+      showToast(shareUrl);
+    }
+  });
   dom.playerSpeed.addEventListener('change', (e) => {
     dom.videoEl.playbackRate = Number(e.target.value) || 1;
   });
