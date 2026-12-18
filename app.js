@@ -747,12 +747,12 @@
       ...s
     }));
     const configuredEmbeds = buildConfiguredEmbedSources(item, seasonIdx, episodeIdx).map((s) => ({
-      badge: s.badge || 'HD',
+      badge: s.badge || '',
       badgeTone: s.badge === 'AD-FREE' || s.badge === 'ADS FREE' ? 'green' : 'gold',
       ...s
     }));
     const trailerList = item.trailerSource
-      ? [{ badge: 'AD-FREE', badgeTone: 'green', ...item.trailerSource }]
+      ? [{ badge: 'AD-FREE', badgeTone: 'green', ...item.trailerSource, label: 'Trailer' }]
       : [];
 
     const combined = item.isTmdb
