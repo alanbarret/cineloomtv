@@ -3,6 +3,7 @@
 
   const STORAGE_KEYS = {
     MY_LIST: 'cineloomtv_mylist_v1',
+    MY_LIST_ITEMS: 'cineloomtv_mylist_items_v1',
     PROGRESS: 'cineloomtv_progress_v1',
     CUSTOM: 'cineloomtv_custom_v1',
     FAILED_SERVERS: 'cineloomtv_failed_servers_v1'
@@ -13,6 +14,9 @@
 
   const state = {
     catalog: [...window.CINELOOMTV_CATALOG],
+    tmdbHome: null,
+    tmdbSearchResults: null,
+    searchTimer: null,
     view: 'home',
     genre: 'All',
     query: '',
@@ -20,6 +24,7 @@
     heroTimer: null,
     toastTimer: null,
     myList: loadJson(STORAGE_KEYS.MY_LIST, []),
+    myListItems: loadJson(STORAGE_KEYS.MY_LIST_ITEMS, {}),
     progress: loadJson(STORAGE_KEYS.PROGRESS, {}),
     activeDetail: null,
     player: {
@@ -107,6 +112,9 @@
     btnSources: document.getElementById('btn-sources'),
     settingsModal: document.getElementById('settings-modal'),
     settingsClose: document.getElementById('settings-close'),
+    tmdbKeyForm: document.getElementById('tmdb-key-form'),
+    tmdbKeyInput: document.getElementById('tmdb-key-input'),
+    btnClearTmdb: document.getElementById('btn-clear-tmdb'),
     customForm: document.getElementById('custom-stream-form'),
     customTitle: document.getElementById('custom-title'),
     customUrl: document.getElementById('custom-url'),
@@ -151,14 +159,29 @@
     return state.myList.includes(id);
   }
 
-  function toggleMyList(id) {
-    const item = state.catalog.find((c) => c.id === id);
+  function findItemById(id) {
+    return (
+      state.catalog.find((c) => c.id === id) ||
+      (state.tmdbSearchResults || []).find((c) => c.id === id) ||
+      state.myListItems[id] ||
+      null
+    );
+  }
+
+  function toggleMyList(id, itemOverride = null) {
+    const item = itemOverride || findItemById(id);
     const added = !isInMyList(id);
     if (added) {
       state.myList = [id, ...state.myList];
+      if (item) {
+        state.myListItems[id] = item;
+        saveJson(STORAGE_KEYS.MY_LIST_ITEMS, state.myListItems);
+      }
       showToast(item ? `Added “${item.title}” to My List` : 'Added to My List');
     } else {
       state.myList = state.myList.filter((x) => x !== id);
+      delete state.myListItems[id];
+      saveJson(STORAGE_KEYS.MY_LIST_ITEMS, state.myListItems);
       showToast(item ? `Removed “${item.title}” from My List` : 'Removed from My List');
     }
     saveJson(STORAGE_KEYS.MY_LIST, state.myList);
@@ -197,7 +220,7 @@
 
     dom.heroPlayBtn.onclick = () => openPlayer(item);
     dom.heroInfoBtn.onclick = () => openDetail(item);
-    dom.heroListBtn.onclick = () => toggleMyList(item.id);
+    dom.heroListBtn.onclick = () => toggleMyList(item.id, item);
     dom.heroListBtn.querySelector('span').textContent = isInMyList(item.id)
       ? 'In My List'
       : 'My List';
@@ -250,30 +273,39 @@
     const continueItems = Object.entries(state.progress)
       .filter(([, p]) => p && p.time > 3 && p.duration > 0 && p.time / p.duration < 0.96)
       .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
-      .map(([id]) => state.catalog.find((item) => item.id === id))
+      .map(([id]) => findItemById(id))
       .filter(Boolean);
 
     if (continueItems.length) {
       sections.push({ title: 'Continue Watching', items: continueItems, showProgress: true });
     }
 
-    sections.push({
-      title: 'Top Trending',
-      items: state.catalog.filter((i) => i.trending),
-      ranked: true
-    });
-    sections.push({
-      title: 'Movies',
-      items: state.catalog.filter((i) => i.type === 'movie')
-    });
-    sections.push({
-      title: 'Animated Features & Shorts',
-      items: state.catalog.filter((i) => i.type === 'animation')
-    });
-    sections.push({
-      title: 'Series & Anthologies',
-      items: state.catalog.filter((i) => i.type === 'series')
-    });
+    if (state.tmdbHome) {
+      sections.push({ title: 'Top Trending', items: state.tmdbHome.trending, ranked: true });
+      sections.push({ title: 'Popular Movies', items: state.tmdbHome.popularMovies });
+      sections.push({ title: 'Popular Series', items: state.tmdbHome.popularSeries });
+      sections.push({ title: 'Top Rated Movies', items: state.tmdbHome.topRatedMovies });
+      sections.push({ title: 'Animated Picks', items: state.tmdbHome.animated });
+      sections.push({ title: 'Open-Licensed Direct HD', items: window.CINELOOMTV_CATALOG });
+    } else {
+      sections.push({
+        title: 'Top Trending',
+        items: state.catalog.filter((i) => i.trending),
+        ranked: true
+      });
+      sections.push({
+        title: 'Movies',
+        items: state.catalog.filter((i) => i.type === 'movie')
+      });
+      sections.push({
+        title: 'Animated Features & Shorts',
+        items: state.catalog.filter((i) => i.type === 'animation')
+      });
+      sections.push({
+        title: 'Series & Anthologies',
+        items: state.catalog.filter((i) => i.type === 'series')
+      });
+    }
 
     dom.catalogContainer.innerHTML = '';
     sections.forEach((sec) => {
@@ -321,7 +353,7 @@
 
   function renderFilteredGrid() {
     const q = state.query.trim().toLowerCase();
-    let items = [...state.catalog];
+    let items = q && state.tmdbSearchResults ? [...state.tmdbSearchResults] : [...state.catalog];
 
     const headings = {
       home: 'Search Results',
@@ -331,9 +363,9 @@
       mylist: 'My List'
     };
 
-    if (state.view === 'mylist') {
-      items = items.filter((i) => isInMyList(i.id));
-    } else if (state.view !== 'home') {
+    if (state.view === 'mylist' && !q) {
+      items = state.myList.map((id) => findItemById(id)).filter(Boolean);
+    } else if (state.view !== 'home' && !q) {
       items = items.filter((i) => i.type === state.view);
     }
 
@@ -359,7 +391,7 @@
       items = items.filter((i) => i.genres.includes(state.genre));
     }
 
-    if (q) {
+    if (q && !state.tmdbSearchResults) {
       items = items.filter(
         (i) =>
           i.title.toLowerCase().includes(q) ||
@@ -440,7 +472,7 @@
 
     card.querySelector('.card-bookmark-btn').addEventListener('click', (e) => {
       e.stopPropagation();
-      toggleMyList(item.id);
+      toggleMyList(item.id, item);
     });
 
     card.addEventListener('click', () => openDetail(item));
@@ -453,11 +485,54 @@
     return card;
   }
 
-  // Detail Modal
-  function openDetail(item) {
-    state.activeDetail = item;
-    dom.detailHero.style.backgroundImage = `url("${item.backdrop}")`;
-    dom.detailTitle.textContent = item.title;
+  function renderDetailEpisodes(item, seasonIdx) {
+    const season = item.seasons?.[seasonIdx];
+    if (!season) return;
+
+    if (item.isTmdb && !Array.isArray(season.episodes)) {
+      dom.detailEpisodesList.innerHTML = '<div class="meta-text" style="padding:10px 0;">Loading episodes…</div>';
+      window.CINELOOMTV_TMDB.fetchSeasonEpisodes(item.tmdbId, season.seasonNumber)
+        .then((eps) => {
+          season.episodes = eps;
+          if (state.activeDetail?.id === item.id && Number(dom.detailSeasonSelect.value) === seasonIdx) {
+            renderDetailEpisodes(item, seasonIdx);
+          }
+        })
+        .catch(() => {
+          if (state.activeDetail?.id === item.id) {
+            dom.detailEpisodesList.innerHTML = '<div class="meta-text">Could not load episodes.</div>';
+          }
+        });
+      return;
+    }
+
+    const eps = season.episodes || [];
+    dom.detailEpisodesList.innerHTML = '';
+    if (!eps.length) {
+      dom.detailEpisodesList.innerHTML = '<div class="meta-text">No episodes available.</div>';
+      return;
+    }
+
+    eps.forEach((ep, epIdx) => {
+      const btn = document.createElement('button');
+      btn.className = 'episode-item';
+      btn.innerHTML = `
+        <span class="episode-num">${ep.number}</span>
+        <div class="episode-info">
+          <div class="episode-title">${escapeHtml(ep.title)}</div>
+          <div class="episode-desc">${escapeHtml(ep.overview)}</div>
+        </div>
+        <span class="meta-text">${escapeHtml(ep.duration)}</span>
+      `;
+      btn.addEventListener('click', () => {
+        closeDetail({ skipHistory: true });
+        openPlayer(item, seasonIdx, epIdx, { replaceHistory: true });
+      });
+      dom.detailEpisodesList.appendChild(btn);
+    });
+  }
+
+  function refreshDetailMeta(item) {
     dom.detailMeta.innerHTML = `
       <span class="rating-pill">★ ${item.rating.toFixed(1)}</span>
       <span>${item.year}</span>
@@ -469,48 +544,62 @@
     dom.detailGenres.textContent = item.genres.join(', ');
     dom.detailLicense.textContent = item.license;
 
-    const totalSources = item.seasons
-      ? item.seasons[0].episodes[0].sources.length
-      : item.sources.length;
-    dom.detailSourcesCount.textContent = `${totalSources} direct source${totalSources === 1 ? '' : 's'}`;
+    const configuredCount = (window.CINELOOMTV_CONFIG?.embedServers || []).length;
+    const directCount = item.seasons?.[0]?.episodes?.[0]?.sources?.length ?? item.sources?.length ?? 0;
+    const trailerCount = item.trailerSource ? 1 : 0;
+    const totalSources = directCount + configuredCount + trailerCount;
+    dom.detailSourcesCount.textContent = `${totalSources} source${totalSources === 1 ? '' : 's'} available`;
+  }
+
+  // Detail Modal
+  function openDetail(item) {
+    state.activeDetail = item;
+    dom.detailHero.style.backgroundImage = `url("${item.backdrop}")`;
+    dom.detailTitle.textContent = item.title;
+    refreshDetailMeta(item);
 
     updateDetailListButton(item.id);
     dom.detailPlayBtn.onclick = () => {
       closeDetail({ skipHistory: true });
       openPlayer(item, 0, 0, { replaceHistory: true });
     };
-    dom.detailListBtn.onclick = () => toggleMyList(item.id);
+    dom.detailListBtn.onclick = () => toggleMyList(item.id, item);
 
-    if (item.seasons && item.seasons.length) {
-      dom.detailEpisodesWrap.hidden = false;
-      dom.detailSeasonSelect.innerHTML = item.seasons
-        .map((s, idx) => `<option value="${idx}">Season ${s.seasonNumber}</option>`)
-        .join('');
-      const renderSeasonEpisodes = (seasonIdx) => {
-        const eps = item.seasons[seasonIdx].episodes;
-        dom.detailEpisodesList.innerHTML = '';
-        eps.forEach((ep, epIdx) => {
-          const btn = document.createElement('button');
-          btn.className = 'episode-item';
-          btn.innerHTML = `
-            <span class="episode-num">${ep.number}</span>
-            <div class="episode-info">
-              <div class="episode-title">${escapeHtml(ep.title)}</div>
-              <div class="episode-desc">${escapeHtml(ep.overview)}</div>
-            </div>
-            <span class="meta-text">${escapeHtml(ep.duration)}</span>
-          `;
-          btn.addEventListener('click', () => {
-            closeDetail({ skipHistory: true });
-            openPlayer(item, seasonIdx, epIdx, { replaceHistory: true });
-          });
-          dom.detailEpisodesList.appendChild(btn);
+    const setupSeasonsUi = () => {
+      if (item.seasons && item.seasons.length) {
+        dom.detailEpisodesWrap.hidden = false;
+        dom.detailSeasonSelect.innerHTML = item.seasons
+          .map((s, idx) => `<option value="${idx}">Season ${s.seasonNumber}</option>`)
+          .join('');
+        dom.detailSeasonSelect.onchange = (e) => renderDetailEpisodes(item, Number(e.target.value));
+        renderDetailEpisodes(item, 0);
+      } else {
+        dom.detailEpisodesWrap.hidden = true;
+      }
+    };
+
+    setupSeasonsUi();
+
+    if (item.isTmdb && !item.detailsLoaded && window.CINELOOMTV_TMDB.isConfigured()) {
+      window.CINELOOMTV_TMDB.fetchDetails(item.tmdbId, item.mediaType)
+        .then((details) => {
+          item.director = details.director;
+          item.duration = details.duration;
+          if (details.genres.length) item.genres = details.genres;
+          item.overview = details.overview;
+          item.trailerSource = details.trailerSource;
+          if (details.seasons) item.seasons = details.seasons;
+          item.detailsLoaded = true;
+          if (state.activeDetail?.id === item.id) {
+            refreshDetailMeta(item);
+            setupSeasonsUi();
+          }
+        })
+        .catch(() => {
+          if (state.activeDetail?.id === item.id && item.director === 'Loading…') {
+            dom.detailDirector.textContent = '—';
+          }
         });
-      };
-      dom.detailSeasonSelect.onchange = (e) => renderSeasonEpisodes(Number(e.target.value));
-      renderSeasonEpisodes(0);
-    } else {
-      dom.detailEpisodesWrap.hidden = true;
     }
 
     dom.detailModal.hidden = false;
@@ -533,7 +622,7 @@
     if (dom.playerModal.hidden) document.body.style.overflow = '';
   }
 
-  // Ad-Free Video Player (MP4 + HLS via hls.js + Auto Failover + Up Next)
+  // Ad-Free Video Player (MP4 + HLS via hls.js + Configured Embeds + Auto Failover + Up Next)
   function openPlayer(item, seasonIdx = 0, episodeIdx = 0, { replaceHistory = false } = {}) {
     state.player.item = item;
     state.player.seasonIdx = seasonIdx;
@@ -549,6 +638,28 @@
       history.pushState(nextState, '', `#watch/${item.id}`);
     }
     bumpPlayerActivity();
+
+    if (item.isTmdb && !item.detailsLoaded && window.CINELOOMTV_TMDB.isConfigured()) {
+      showStatus('Fetching TMDB details…');
+      window.CINELOOMTV_TMDB.fetchDetails(item.tmdbId, item.mediaType)
+        .then((details) => {
+          item.director = details.director;
+          item.duration = details.duration;
+          if (details.genres.length) item.genres = details.genres;
+          item.overview = details.overview;
+          item.trailerSource = details.trailerSource;
+          if (details.seasons) item.seasons = details.seasons;
+          item.detailsLoaded = true;
+          if (state.player.item?.id === item.id) {
+            loadCurrentMedia();
+          }
+        })
+        .catch(() => {
+          if (state.player.item?.id === item.id) loadCurrentMedia();
+        });
+      return;
+    }
+
     loadCurrentMedia();
   }
 
@@ -579,10 +690,10 @@
     if (!Array.isArray(rawServers) || !rawServers.length) return [];
 
     const failedIds = new Set(readFailedServers().map((f) => f.id));
-    const mediaType = item.type === 'series' ? 'tv' : 'movie';
+    const mediaType = item.mediaType || (item.type === 'series' ? 'tv' : 'movie');
     const mediaId = encodeURIComponent(String(item.tmdbId || item.id));
     const seasonNum = item.seasons?.[seasonIdx]?.seasonNumber ?? 1;
-    const epNum = item.seasons?.[seasonIdx]?.episodes?.[episodeIdx]?.number ?? 1;
+    const epNum = item.seasons?.[seasonIdx]?.episodes?.[episodeIdx]?.number ?? episodeIdx + 1;
 
     return [...rawServers]
       .filter((s) => s && typeof s.name === 'string' && typeof s.template === 'string')
@@ -613,11 +724,16 @@
     const { item, seasonIdx, episodeIdx } = state.player;
     if (!item) return [];
     const directSources =
-      item.seasons && item.seasons[seasonIdx]
-        ? item.seasons[seasonIdx].episodes[episodeIdx].sources || []
+      item.seasons && item.seasons[seasonIdx] && Array.isArray(item.seasons[seasonIdx].episodes)
+        ? item.seasons[seasonIdx].episodes[episodeIdx]?.sources || []
         : item.sources || [];
     const configuredEmbeds = buildConfiguredEmbedSources(item, seasonIdx, episodeIdx);
-    return [...directSources, ...configuredEmbeds];
+    const trailerList = item.trailerSource ? [item.trailerSource] : [];
+
+    if (item.isTmdb) {
+      return [...configuredEmbeds, ...directSources, ...trailerList];
+    }
+    return [...directSources, ...configuredEmbeds, ...trailerList];
   }
 
   function clearSourceTimeout() {
@@ -670,21 +786,31 @@
     const { item, seasonIdx, episodeIdx, sourceIdx } = state.player;
     const sources = getActiveMediaSources();
     const source = sources[sourceIdx] || sources[0];
-    if (!source) return;
 
     dom.playerTitle.textContent = item.title;
     if (item.seasons) {
       const season = item.seasons[seasonIdx];
-      const ep = season.episodes[episodeIdx];
-      dom.playerSubtitle.textContent = `S${season.seasonNumber} · E${ep.number} — ${ep.title}`;
-      dom.playerEpNav.hidden = false;
+      const ep = Array.isArray(season?.episodes) ? season.episodes[episodeIdx] : null;
+      dom.playerSubtitle.textContent = ep
+        ? `S${season.seasonNumber} · E${ep.number} — ${ep.title}`
+        : `Season ${season?.seasonNumber ?? 1} · Episode ${episodeIdx + 1}`;
+      dom.playerEpNav.hidden = !Array.isArray(season?.episodes) || season.episodes.length <= 1;
       dom.btnPrevEp.disabled = episodeIdx <= 0;
-      dom.btnNextEp.disabled = episodeIdx >= season.episodes.length - 1;
+      dom.btnNextEp.disabled = !Array.isArray(season?.episodes) || episodeIdx >= season.episodes.length - 1;
     } else {
       dom.playerSubtitle.textContent = `${item.year} · ${item.genres.join(' / ')} · ${
-        source.type === 'iframe' ? source.label : 'Ad-Free Direct Stream'
+        source?.type === 'iframe' ? source.label : 'Ad-Free Direct Stream'
       }`;
       dom.playerEpNav.hidden = true;
+    }
+
+    if (!source) {
+      dom.playerServerSwitcher.innerHTML = '';
+      dom.btnServerDown.hidden = true;
+      dom.videoEl.hidden = true;
+      dom.embedEl.hidden = true;
+      showStatus('No embed server configured — set EMBED_SERVERS in GitHub Variables.');
+      return;
     }
 
     dom.btnServerDown.hidden = sources.length <= 1;
@@ -992,11 +1118,36 @@
   dom.searchInput.addEventListener('input', (e) => {
     state.query = e.target.value;
     dom.searchClear.hidden = !state.query.length;
+    if (state.searchTimer) clearTimeout(state.searchTimer);
+
+    const trimmed = state.query.trim();
+    if (!trimmed) {
+      state.tmdbSearchResults = null;
+      renderCatalog();
+      return;
+    }
+
+    if (window.CINELOOMTV_TMDB.isConfigured()) {
+      state.searchTimer = setTimeout(() => {
+        window.CINELOOMTV_TMDB.searchMulti(trimmed)
+          .then((results) => {
+            if (state.query.trim() === trimmed) {
+              state.tmdbSearchResults = results;
+              renderCatalog();
+            }
+          })
+          .catch(() => {
+            state.tmdbSearchResults = null;
+            renderCatalog();
+          });
+      }, 320);
+    }
     renderCatalog();
   });
 
   dom.searchClear.addEventListener('click', () => {
     state.query = '';
+    state.tmdbSearchResults = null;
     dom.searchInput.value = '';
     dom.searchClear.hidden = true;
     renderCatalog();
@@ -1029,7 +1180,7 @@
   });
   dom.btnNextEp.addEventListener('click', () => {
     const season = state.player.item?.seasons?.[state.player.seasonIdx];
-    if (season && state.player.episodeIdx < season.episodes.length - 1) {
+    if (season && Array.isArray(season.episodes) && state.player.episodeIdx < season.episodes.length - 1) {
       state.player.episodeIdx += 1;
       state.player.sourceIdx = 0;
       loadCurrentMedia();
@@ -1091,11 +1242,33 @@
     }
   });
 
-  // Settings / Add Custom Stream
-  dom.btnSources.addEventListener('click', openSettings);
+  // Settings / TMDB Key / Add Custom Stream
+  dom.btnSources.addEventListener('click', () => {
+    dom.tmdbKeyInput.value = window.CINELOOMTV_TMDB.getApiKey();
+    openSettings();
+  });
   dom.settingsClose.addEventListener('click', () => closeSettings());
   dom.settingsModal.addEventListener('click', (e) => {
     if (e.target === dom.settingsModal) closeSettings();
+  });
+
+  dom.tmdbKeyForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    window.CINELOOMTV_TMDB.setLocalApiKey(dom.tmdbKeyInput.value);
+    closeSettings();
+    loadTmdbCatalog({ showFeedback: true });
+  });
+
+  dom.btnClearTmdb.addEventListener('click', () => {
+    window.CINELOOMTV_TMDB.setLocalApiKey('');
+    dom.tmdbKeyInput.value = '';
+    state.tmdbHome = null;
+    state.tmdbSearchResults = null;
+    state.catalog = [...loadJson(STORAGE_KEYS.CUSTOM, []), ...window.CINELOOMTV_CATALOG];
+    closeSettings();
+    renderHero();
+    renderCatalog();
+    showToast('Cleared local TMDB key');
   });
 
   dom.customForm.addEventListener('submit', (e) => {
@@ -1149,10 +1322,47 @@
     showToast('Watch history cleared');
   });
 
+  async function loadTmdbCatalog({ showFeedback = false } = {}) {
+    if (!window.CINELOOMTV_TMDB?.isConfigured()) return;
+    try {
+      const home = await window.CINELOOMTV_TMDB.fetchHomeCatalog();
+      state.tmdbHome = home;
+
+      // Merge unique TMDB items + custom streams + built-in open-licensed catalog
+      const seen = new Set();
+      const merged = [];
+      const addAll = (arr) => {
+        (arr || []).forEach((it) => {
+          if (it && !seen.has(it.id)) {
+            seen.add(it.id);
+            merged.push(it);
+          }
+        });
+      };
+
+      addAll(loadJson(STORAGE_KEYS.CUSTOM, []));
+      addAll(home.trending);
+      addAll(home.popularMovies);
+      addAll(home.popularSeries);
+      addAll(home.topRatedMovies);
+      addAll(home.animated);
+      addAll(window.CINELOOMTV_CATALOG);
+
+      state.catalog = merged;
+      state.heroIndex = 0;
+      renderHero();
+      renderCatalog();
+      if (showFeedback) showToast('TMDB connected — live catalog loaded');
+    } catch {
+      if (showFeedback) showToast('Could not connect to TMDB — check your API key');
+    }
+  }
+
   // Initialize
   history.replaceState({ view: 'home', modal: null }, '', window.location.pathname + window.location.search);
   updateMyListBadge();
   renderHero();
   resetHeroTimer();
   renderCatalog();
+  loadTmdbCatalog();
 })();

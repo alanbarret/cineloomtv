@@ -10,12 +10,12 @@ A fast, dark-mode streaming web application built with pure Vanilla HTML, CSS, J
 - **Multi-Source Theater Player** with 8-second automatic failover, manual **Switch Source**, 24-hour failed-server deprioritization, playback speed (`0.75x`–`2x`), and **Up Next** 5-second episode countdown.
 - **GitHub Variables Configuration**: Add or update embed server links directly from GitHub Repository Variables without editing code.
 
-## Configuring Embed Servers via GitHub Variables
+## Configuring TMDB & Embed Servers via GitHub Variables
 
 1. In your repository on GitHub, open **Settings → Secrets and variables → Actions → Variables** tab.
-2. Click **New repository variable**.
-3. Set **Name** to `EMBED_SERVERS`.
-4. Set **Value** using either **JSON** or **simple line-by-line** format:
+2. Add the following repository variables:
+   - **`TMDB_API_KEY`**: Your TMDB v3 API Key (or v4 Read Access Token) — enables live Trending, Popular Movies/Series, Top Rated, Animation, full live Search, cast/director details, TV seasons/episodes, and official YouTube trailers.
+   - **`EMBED_SERVERS`**: Your custom embed server templates using either **JSON** or **simple line-by-line** format:
 
 ### Option A — JSON Array
 ```json

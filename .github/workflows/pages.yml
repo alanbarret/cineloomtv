@@ -26,10 +26,12 @@ jobs:
 
       - name: Generate config.js from GitHub Variables
         env:
+          TMDB_API_KEY: ${{ vars.TMDB_API_KEY || secrets.TMDB_API_KEY }}
           EMBED_SERVERS: ${{ vars.EMBED_SERVERS }}
         run: |
           node -e '
             const fs = require("fs");
+            const tmdbApiKey = (process.env.TMDB_API_KEY || "").trim();
             let servers = [];
             const raw = (process.env.EMBED_SERVERS || "").trim();
             if (raw) {
@@ -41,7 +43,6 @@ jobs:
                   console.warn("EMBED_SERVERS must be a JSON array; falling back to [].");
                 }
               } catch (err) {
-                // Also allow newline-separated URL templates as a simple shorthand
                 const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
                 servers = lines.map((line, i) => {
                   const parts = line.split("|").map((p) => p.trim());
@@ -52,9 +53,10 @@ jobs:
                 });
               }
             }
-            const out = `window.CINELOOMTV_CONFIG = ${JSON.stringify({ embedServers: servers }, null, 2)};\n`;
+            const cfg = { tmdbApiKey, embedServers: servers };
+            const out = `window.CINELOOMTV_CONFIG = ${JSON.stringify(cfg, null, 2)};\n`;
             fs.writeFileSync("config.js", out, "utf8");
-            console.log(`Wrote config.js with ${servers.length} configured embed server(s).`);
+            console.log(`Wrote config.js (TMDB key: ${tmdbApiKey ? "configured" : "not set"}, embed servers: ${servers.length}).`);
           '
 
       - name: Setup Pages

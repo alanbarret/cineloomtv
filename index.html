@@ -276,6 +276,17 @@
         CineloomTV plays ad-free direct MP4 and adaptive HLS (<code>.m3u8</code>) streams. Add your own legal or self-hosted stream URL to test right away.
       </p>
 
+      <form id="tmdb-key-form" class="settings-form" style="margin-bottom:20px;padding-bottom:18px;border-bottom:1px solid var(--border);">
+        <label class="field">
+          <span>TMDB API Key (optional local override — or set <code>TMDB_API_KEY</code> in GitHub Variables)</span>
+          <input type="password" id="tmdb-key-input" placeholder="Paste TMDB v3 API Key or v4 Read Token" autocomplete="off" />
+        </label>
+        <div class="settings-actions">
+          <button type="submit" class="btn btn-primary btn-sm">Save TMDB Key</button>
+          <button type="button" id="btn-clear-tmdb" class="btn btn-ghost btn-sm">Clear Local Key</button>
+        </div>
+      </form>
+
       <form id="custom-stream-form" class="settings-form">
         <label class="field">
           <span>Title</span>
@@ -308,13 +319,14 @@
     <div class="footer-inner">
       <div class="footer-brand">CineloomTV</div>
       <p class="footer-note">
-        Ad-free HD streaming powered by open-licensed (Blender Foundation Creative Commons) and public-domain media. Zero ads, zero trackers, no account required.
+        Ad-free HD streaming interface. Uses the TMDB API for catalog metadata when configured (not endorsed or certified by TMDB), with open-licensed fallback streams.
       </p>
     </div>
   </footer>
 
   <script src="config.js"></script>
   <script src="data.js"></script>
+  <script src="tmdb.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
