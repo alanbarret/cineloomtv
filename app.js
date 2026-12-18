@@ -4,10 +4,12 @@
   const STORAGE_KEYS = {
     MY_LIST: 'cineloomtv_mylist_v1',
     PROGRESS: 'cineloomtv_progress_v1',
-    CUSTOM: 'cineloomtv_custom_v1'
+    CUSTOM: 'cineloomtv_custom_v1',
+    FAILED_SERVERS: 'cineloomtv_failed_servers_v1'
   };
 
   const SOURCE_TIMEOUT_MS = 8000;
+  const FAILED_TTL_MS = 24 * 60 * 60 * 1000;
 
   const state = {
     catalog: [...window.CINELOOMTV_CATALOG],
@@ -88,6 +90,7 @@
     btnServerDown: document.getElementById('btn-server-down'),
     playerSpeed: document.getElementById('player-speed'),
     videoEl: document.getElementById('video-element'),
+    embedEl: document.getElementById('embed-element'),
     playerStatus: document.getElementById('player-status'),
     playerStatusText: document.getElementById('player-status-text'),
     upNextCard: document.getElementById('up-next-card'),
@@ -549,13 +552,72 @@
     loadCurrentMedia();
   }
 
+  function readFailedServers() {
+    const arr = loadJson(STORAGE_KEYS.FAILED_SERVERS, []);
+    if (!Array.isArray(arr)) return [];
+    const now = Date.now();
+    return arr.filter((f) => f && f.id && now - f.at < FAILED_TTL_MS);
+  }
+
+  function markServerFailed(id) {
+    if (!id) return;
+    const next = readFailedServers().filter((f) => f.id !== id);
+    next.push({ id, at: Date.now() });
+    saveJson(STORAGE_KEYS.FAILED_SERVERS, next);
+  }
+
+  function markServerOk(id) {
+    if (!id) return;
+    saveJson(
+      STORAGE_KEYS.FAILED_SERVERS,
+      readFailedServers().filter((f) => f.id !== id)
+    );
+  }
+
+  function buildConfiguredEmbedSources(item, seasonIdx, episodeIdx) {
+    const rawServers = window.CINELOOMTV_CONFIG?.embedServers;
+    if (!Array.isArray(rawServers) || !rawServers.length) return [];
+
+    const failedIds = new Set(readFailedServers().map((f) => f.id));
+    const mediaType = item.type === 'series' ? 'tv' : 'movie';
+    const mediaId = encodeURIComponent(String(item.tmdbId || item.id));
+    const seasonNum = item.seasons?.[seasonIdx]?.seasonNumber ?? 1;
+    const epNum = item.seasons?.[seasonIdx]?.episodes?.[episodeIdx]?.number ?? 1;
+
+    return [...rawServers]
+      .filter((s) => s && typeof s.name === 'string' && typeof s.template === 'string')
+      .sort((a, b) => {
+        const fa = failedIds.has(a.id || a.name) ? 1 : 0;
+        const fb = failedIds.has(b.id || b.name) ? 1 : 0;
+        if (fa !== fb) return fa - fb;
+        return (a.priority ?? 99) - (b.priority ?? 99);
+      })
+      .map((s, idx) => {
+        const tmpl = mediaType === 'tv' && s.tvTemplate ? s.tvTemplate : s.template;
+        const url = tmpl
+          .replace(/\{type\}/g, mediaType)
+          .replace(/\{tmdbId\}/g, mediaId)
+          .replace(/\{id\}/g, mediaId)
+          .replace(/\{season\}/g, String(seasonNum))
+          .replace(/\{episode\}/g, String(epNum));
+        return {
+          id: s.id || `embed-${idx + 1}`,
+          label: s.name,
+          type: 'iframe',
+          url
+        };
+      });
+  }
+
   function getActiveMediaSources() {
     const { item, seasonIdx, episodeIdx } = state.player;
     if (!item) return [];
-    if (item.seasons && item.seasons[seasonIdx]) {
-      return item.seasons[seasonIdx].episodes[episodeIdx].sources || [];
-    }
-    return item.sources || [];
+    const directSources =
+      item.seasons && item.seasons[seasonIdx]
+        ? item.seasons[seasonIdx].episodes[episodeIdx].sources || []
+        : item.sources || [];
+    const configuredEmbeds = buildConfiguredEmbedSources(item, seasonIdx, episodeIdx);
+    return [...directSources, ...configuredEmbeds];
   }
 
   function clearSourceTimeout() {
@@ -575,12 +637,14 @@
 
   function switchToNextSource(reason = 'manual') {
     const sources = getActiveMediaSources();
+    const current = sources[state.player.sourceIdx];
+    if (current?.id) markServerFailed(current.id);
     if (sources.length <= 1) {
       showStatus('Stream unavailable — try again later.');
       return;
     }
     const nextIdx = (state.player.sourceIdx + 1) % sources.length;
-    const currentTime = dom.videoEl.currentTime || 0;
+    const currentTime = !dom.videoEl.hidden ? dom.videoEl.currentTime || 0 : 0;
     state.player.sourceIdx = nextIdx;
     showToast(
       reason === 'auto'
@@ -588,7 +652,7 @@
         : `Switched to ${sources[nextIdx].label}`
     );
     loadCurrentMedia();
-    if (currentTime > 2) {
+    if (currentTime > 2 && sources[nextIdx].type !== 'iframe') {
       dom.videoEl.addEventListener(
         'loadedmetadata',
         () => {
@@ -617,7 +681,9 @@
       dom.btnPrevEp.disabled = episodeIdx <= 0;
       dom.btnNextEp.disabled = episodeIdx >= season.episodes.length - 1;
     } else {
-      dom.playerSubtitle.textContent = `${item.year} · ${item.genres.join(' / ')} · Ad-Free Direct Stream`;
+      dom.playerSubtitle.textContent = `${item.year} · ${item.genres.join(' / ')} · ${
+        source.type === 'iframe' ? source.label : 'Ad-Free Direct Stream'
+      }`;
       dom.playerEpNav.hidden = true;
     }
 
@@ -630,11 +696,11 @@
       btn.textContent = src.label;
       btn.addEventListener('click', () => {
         if (state.player.sourceIdx === idx) return;
-        const currentTime = dom.videoEl.currentTime || 0;
+        const currentTime = !dom.videoEl.hidden ? dom.videoEl.currentTime || 0 : 0;
         state.player.sourceIdx = idx;
         showToast(`Switched to ${src.label}`);
         loadCurrentMedia();
-        if (currentTime > 2) {
+        if (currentTime > 2 && src.type !== 'iframe') {
           dom.videoEl.addEventListener(
             'loadedmetadata',
             () => {
@@ -650,16 +716,54 @@
     destroyHls();
     showStatus(`Loading ${source.label}…`);
 
-    // Auto-failover if stream fails to load within 8s and another source exists
+    const video = dom.videoEl;
+    const iframe = dom.embedEl;
+
+    if (source.type === 'iframe') {
+      video.pause();
+      video.removeAttribute('src');
+      video.hidden = true;
+      iframe.hidden = false;
+      dom.playerSpeed.hidden = true;
+      dom.btnSkipBack.hidden = true;
+      dom.btnSkipFwd.hidden = true;
+
+      let loaded = false;
+      iframe.onload = () => {
+        loaded = true;
+        clearSourceTimeout();
+        hideStatus();
+        if (source.id) markServerOk(source.id);
+      };
+      iframe.src = source.url;
+
+      if (sources.length > 1) {
+        state.player.loadTimeout = setTimeout(() => {
+          if (!dom.playerModal.hidden && !loaded) {
+            switchToNextSource('auto');
+          }
+        }, SOURCE_TIMEOUT_MS);
+      }
+      return;
+    }
+
+    // Direct MP4 / HLS stream
+    iframe.onload = null;
+    iframe.src = 'about:blank';
+    iframe.hidden = true;
+    video.hidden = false;
+    dom.playerSpeed.hidden = false;
+    dom.btnSkipBack.hidden = false;
+    dom.btnSkipFwd.hidden = false;
+
     if (sources.length > 1) {
       state.player.loadTimeout = setTimeout(() => {
-        if (!dom.playerModal.hidden && dom.videoEl.readyState < 2) {
+        if (!dom.playerModal.hidden && video.readyState < 2) {
           switchToNextSource('auto');
         }
       }, SOURCE_TIMEOUT_MS);
     }
 
-    const video = dom.videoEl;
     const isHls = source.type === 'hls' || source.url.includes('.m3u8');
 
     if (isHls && window.Hls && window.Hls.isSupported()) {
@@ -734,7 +838,7 @@
     dom.playerShell.classList.remove('idle');
     if (state.player.idleTimer) clearTimeout(state.player.idleTimer);
     state.player.idleTimer = setTimeout(() => {
-      if (!dom.playerModal.hidden && !dom.videoEl.paused) {
+      if (!dom.playerModal.hidden && !dom.videoEl.hidden && !dom.videoEl.paused) {
         dom.playerShell.classList.add('idle');
       }
     }, 3200);
@@ -768,6 +872,9 @@
     dom.videoEl.pause();
     dom.videoEl.removeAttribute('src');
     dom.videoEl.load();
+    dom.embedEl.onload = null;
+    dom.embedEl.src = 'about:blank';
+    dom.embedEl.hidden = true;
     dom.playerModal.hidden = true;
     dom.playerShell.classList.remove('idle');
     document.body.style.overflow = '';

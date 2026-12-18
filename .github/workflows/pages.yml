@@ -1,0 +1,70 @@
+name: Deploy CineloomTV to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate config.js from GitHub Variables
+        env:
+          EMBED_SERVERS: ${{ vars.EMBED_SERVERS }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            let servers = [];
+            const raw = (process.env.EMBED_SERVERS || "").trim();
+            if (raw) {
+              try {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) {
+                  servers = parsed.filter((s) => s && typeof s.name === "string" && typeof s.template === "string");
+                } else {
+                  console.warn("EMBED_SERVERS must be a JSON array; falling back to [].");
+                }
+              } catch (err) {
+                // Also allow newline-separated URL templates as a simple shorthand
+                const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+                servers = lines.map((line, i) => {
+                  const parts = line.split("|").map((p) => p.trim());
+                  if (parts.length >= 2) {
+                    return { id: `srv-${i + 1}`, name: parts[0], template: parts[1], priority: i + 1 };
+                  }
+                  return { id: `srv-${i + 1}`, name: `Server ${i + 1}`, template: line, priority: i + 1 };
+                });
+              }
+            }
+            const out = `window.CINELOOMTV_CONFIG = ${JSON.stringify({ embedServers: servers }, null, 2)};\n`;
+            fs.writeFileSync("config.js", out, "utf8");
+            console.log(`Wrote config.js with ${servers.length} configured embed server(s).`);
+          '
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "."
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -227,6 +227,16 @@
 
       <div class="player-stage">
         <video id="video-element" class="video-element" controls playsinline preload="metadata"></video>
+        <iframe
+          id="embed-element"
+          class="embed-element"
+          title="CineloomTV Embed Player"
+          allowfullscreen
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
+          referrerpolicy="origin"
+          hidden
+        ></iframe>
         <div id="player-status" class="player-status" hidden>
           <span class="spinner" aria-hidden="true"></span>
           <span id="player-status-text">Loading stream…</span>
@@ -303,6 +313,7 @@
     </div>
   </footer>
 
+  <script src="config.js"></script>
   <script src="data.js"></script>
   <script src="app.js"></script>
 </body>
