@@ -74,7 +74,6 @@
     detailEpisodesList: document.getElementById('detail-episodes-list'),
     // Player modal
     playerModal: document.getElementById('player-modal'),
-    playerBack: document.getElementById('player-back'),
     playerTitle: document.getElementById('player-title'),
     playerSubtitle: document.getElementById('player-subtitle'),
     playerServerSwitcher: document.getElementById('player-server-switcher'),
@@ -414,8 +413,8 @@
 
     updateDetailListButton(item.id);
     dom.detailPlayBtn.onclick = () => {
-      closeDetail();
-      openPlayer(item, 0, 0);
+      closeDetail({ skipHistory: true });
+      openPlayer(item, 0, 0, { replaceHistory: true });
     };
     dom.detailListBtn.onclick = () => toggleMyList(item.id);
 
@@ -440,8 +439,8 @@
             <span class="meta-text">${escapeHtml(ep.duration)}</span>
           `;
           btn.addEventListener('click', () => {
-            closeDetail();
-            openPlayer(item, seasonIdx, epIdx);
+            closeDetail({ skipHistory: true });
+            openPlayer(item, seasonIdx, epIdx, { replaceHistory: true });
           });
           dom.detailEpisodesList.appendChild(btn);
         });
@@ -454,20 +453,26 @@
 
     dom.detailModal.hidden = false;
     document.body.style.overflow = 'hidden';
+    history.pushState({ view: state.view, modal: 'detail', itemId: item.id }, '', `#title/${item.id}`);
   }
 
   function updateDetailListButton(id) {
     dom.detailListBtn.textContent = isInMyList(id) ? '✓ In My List' : '+ My List';
   }
 
-  function closeDetail() {
+  function closeDetail({ fromPopstate = false, skipHistory = false } = {}) {
+    if (dom.detailModal.hidden) return;
+    if (!fromPopstate && !skipHistory && history.state?.modal === 'detail') {
+      history.back();
+      return;
+    }
     dom.detailModal.hidden = true;
     state.activeDetail = null;
     if (dom.playerModal.hidden) document.body.style.overflow = '';
   }
 
   // Ad-Free Video Player (MP4 + HLS via hls.js)
-  function openPlayer(item, seasonIdx = 0, episodeIdx = 0) {
+  function openPlayer(item, seasonIdx = 0, episodeIdx = 0, { replaceHistory = false } = {}) {
     state.player.item = item;
     state.player.seasonIdx = seasonIdx;
     state.player.episodeIdx = episodeIdx;
@@ -475,6 +480,12 @@
 
     dom.playerModal.hidden = false;
     document.body.style.overflow = 'hidden';
+    const nextState = { view: state.view, modal: 'player', itemId: item.id };
+    if (replaceHistory) {
+      history.replaceState(nextState, '', `#watch/${item.id}`);
+    } else {
+      history.pushState(nextState, '', `#watch/${item.id}`);
+    }
     loadCurrentMedia();
   }
 
@@ -578,7 +589,12 @@
     }
   }
 
-  function closePlayer() {
+  function closePlayer({ fromPopstate = false } = {}) {
+    if (dom.playerModal.hidden) return;
+    if (!fromPopstate && history.state?.modal === 'player') {
+      history.back();
+      return;
+    }
     saveCurrentProgress();
     destroyHls();
     dom.videoEl.pause();
@@ -587,6 +603,47 @@
     dom.playerModal.hidden = true;
     document.body.style.overflow = '';
     renderCatalog();
+  }
+
+  function openSettings() {
+    dom.settingsModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    history.pushState({ view: state.view, modal: 'settings' }, '', '#settings');
+  }
+
+  function closeSettings({ fromPopstate = false, skipHistory = false } = {}) {
+    if (dom.settingsModal.hidden) return;
+    if (!fromPopstate && !skipHistory && history.state?.modal === 'settings') {
+      history.back();
+      return;
+    }
+    dom.settingsModal.hidden = true;
+    if (dom.playerModal.hidden && dom.detailModal.hidden) {
+      document.body.style.overflow = '';
+    }
+  }
+
+  function setView(view, { push = true } = {}) {
+    const prevView = state.view;
+    dom.navLinks.forEach((l) => l.classList.toggle('active', l.dataset.view === view));
+    state.view = view;
+    state.genre = 'All';
+    state.query = '';
+    dom.searchInput.value = '';
+    dom.searchClear.hidden = true;
+    renderCatalog();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (push) {
+      const basePath = window.location.pathname + window.location.search;
+      if (view === 'home') {
+        history.replaceState({ view: 'home', modal: null }, '', basePath);
+      } else if (prevView === 'home') {
+        history.pushState({ view, modal: null }, '', `#${view}`);
+      } else {
+        history.replaceState({ view, modal: null }, '', `#${view}`);
+      }
+    }
   }
 
   function saveCurrentProgress() {
@@ -617,6 +674,26 @@
       .replace(/"/g, '&quot;');
   }
 
+  // Phone / Browser Back Button Navigation
+  window.addEventListener('popstate', (e) => {
+    const targetView = e.state?.view || 'home';
+    const targetModal = e.state?.modal || null;
+
+    if (!dom.playerModal.hidden && targetModal !== 'player') {
+      closePlayer({ fromPopstate: true });
+    }
+    if (!dom.detailModal.hidden && targetModal !== 'detail') {
+      closeDetail({ fromPopstate: true });
+    }
+    if (!dom.settingsModal.hidden && targetModal !== 'settings') {
+      closeSettings({ fromPopstate: true });
+    }
+
+    if (state.view !== targetView || state.query) {
+      setView(targetView, { push: false });
+    }
+  });
+
   // Event Listeners
   window.addEventListener('scroll', () => {
     dom.navbar.classList.toggle('scrolled', window.scrollY > 24);
@@ -624,21 +701,13 @@
 
   dom.navLinks.forEach((link) => {
     link.addEventListener('click', () => {
-      dom.navLinks.forEach((l) => l.classList.remove('active'));
-      link.classList.add('active');
-      state.view = link.dataset.view;
-      state.genre = 'All';
-      state.query = '';
-      dom.searchInput.value = '';
-      dom.searchClear.hidden = true;
-      renderCatalog();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setView(link.dataset.view, { push: true });
     });
   });
 
   document.getElementById('brand-logo').addEventListener('click', (e) => {
     e.preventDefault();
-    document.getElementById('nav-home').click();
+    setView('home', { push: true });
   });
 
   dom.searchInput.addEventListener('input', (e) => {
@@ -655,12 +724,11 @@
     dom.searchInput.focus();
   });
 
-  dom.detailClose.addEventListener('click', closeDetail);
+  dom.detailClose.addEventListener('click', () => closeDetail());
   dom.detailModal.addEventListener('click', (e) => {
     if (e.target === dom.detailModal) closeDetail();
   });
 
-  dom.playerBack.addEventListener('click', closePlayer);
   dom.playerSpeed.addEventListener('change', (e) => {
     dom.videoEl.playbackRate = Number(e.target.value) || 1;
   });
@@ -702,7 +770,7 @@
     if (e.key === 'Escape') {
       if (!dom.playerModal.hidden) closePlayer();
       else if (!dom.detailModal.hidden) closeDetail();
-      else if (!dom.settingsModal.hidden) dom.settingsModal.hidden = true;
+      else if (!dom.settingsModal.hidden) closeSettings();
       return;
     }
 
@@ -723,14 +791,10 @@
   });
 
   // Settings / Add Custom Stream
-  dom.btnSources.addEventListener('click', () => {
-    dom.settingsModal.hidden = false;
-  });
-  dom.settingsClose.addEventListener('click', () => {
-    dom.settingsModal.hidden = true;
-  });
+  dom.btnSources.addEventListener('click', openSettings);
+  dom.settingsClose.addEventListener('click', () => closeSettings());
   dom.settingsModal.addEventListener('click', (e) => {
-    if (e.target === dom.settingsModal) dom.settingsModal.hidden = true;
+    if (e.target === dom.settingsModal) closeSettings();
   });
 
   dom.customForm.addEventListener('submit', (e) => {
@@ -770,19 +834,20 @@
     saveJson(STORAGE_KEYS.CUSTOM, customList);
 
     dom.customForm.reset();
-    dom.settingsModal.hidden = true;
+    closeSettings({ skipHistory: true });
     renderCatalog();
-    openPlayer(newItem);
+    openPlayer(newItem, 0, 0, { replaceHistory: true });
   });
 
   dom.btnClearHistory.addEventListener('click', () => {
     state.progress = {};
     saveJson(STORAGE_KEYS.PROGRESS, {});
-    dom.settingsModal.hidden = true;
+    closeSettings();
     renderCatalog();
   });
 
   // Initialize
+  history.replaceState({ view: 'home', modal: null }, '', window.location.pathname + window.location.search);
   updateMyListBadge();
   renderHero();
   resetHeroTimer();
