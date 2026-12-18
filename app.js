@@ -1,0 +1,790 @@
+(() => {
+  'use strict';
+
+  const STORAGE_KEYS = {
+    MY_LIST: 'cineloomtv_mylist_v1',
+    PROGRESS: 'cineloomtv_progress_v1',
+    CUSTOM: 'cineloomtv_custom_v1'
+  };
+
+  const state = {
+    catalog: [...window.CINELOOMTV_CATALOG],
+    view: 'home',
+    genre: 'All',
+    query: '',
+    heroIndex: 0,
+    heroTimer: null,
+    myList: loadJson(STORAGE_KEYS.MY_LIST, []),
+    progress: loadJson(STORAGE_KEYS.PROGRESS, {}),
+    activeDetail: null,
+    player: {
+      item: null,
+      seasonIdx: 0,
+      episodeIdx: 0,
+      sourceIdx: 0,
+      hlsInstance: null
+    }
+  };
+
+  // Load any user-added custom streams
+  const savedCustom = loadJson(STORAGE_KEYS.CUSTOM, []);
+  if (Array.isArray(savedCustom) && savedCustom.length) {
+    state.catalog = [...savedCustom, ...state.catalog];
+  }
+
+  // DOM References
+  const dom = {
+    navbar: document.getElementById('navbar'),
+    navLinks: document.querySelectorAll('.nav-link'),
+    myListCount: document.getElementById('mylist-count'),
+    searchInput: document.getElementById('search-input'),
+    searchClear: document.getElementById('search-clear'),
+    heroSection: document.getElementById('hero-section'),
+    heroBackdrop: document.getElementById('hero-backdrop'),
+    heroBadge: document.getElementById('hero-badge'),
+    heroRating: document.getElementById('hero-rating'),
+    heroYear: document.getElementById('hero-year'),
+    heroDuration: document.getElementById('hero-duration'),
+    heroTitle: document.getElementById('hero-title'),
+    heroOverview: document.getElementById('hero-overview'),
+    heroGenres: document.getElementById('hero-genres'),
+    heroPlayBtn: document.getElementById('hero-play-btn'),
+    heroInfoBtn: document.getElementById('hero-info-btn'),
+    heroListBtn: document.getElementById('hero-list-btn'),
+    heroDots: document.getElementById('hero-dots'),
+    filterBar: document.getElementById('filter-bar'),
+    viewHeading: document.getElementById('view-heading'),
+    genreChips: document.getElementById('genre-chips'),
+    catalogContainer: document.getElementById('catalog-container'),
+    // Detail modal
+    detailModal: document.getElementById('detail-modal'),
+    detailClose: document.getElementById('detail-close'),
+    detailHero: document.getElementById('detail-hero'),
+    detailTitle: document.getElementById('detail-title'),
+    detailMeta: document.getElementById('detail-meta'),
+    detailOverview: document.getElementById('detail-overview'),
+    detailDirector: document.getElementById('detail-director'),
+    detailGenres: document.getElementById('detail-genres'),
+    detailLicense: document.getElementById('detail-license'),
+    detailSourcesCount: document.getElementById('detail-sources-count'),
+    detailPlayBtn: document.getElementById('detail-play-btn'),
+    detailListBtn: document.getElementById('detail-list-btn'),
+    detailEpisodesWrap: document.getElementById('detail-episodes-wrap'),
+    detailSeasonSelect: document.getElementById('detail-season-select'),
+    detailEpisodesList: document.getElementById('detail-episodes-list'),
+    // Player modal
+    playerModal: document.getElementById('player-modal'),
+    playerBack: document.getElementById('player-back'),
+    playerTitle: document.getElementById('player-title'),
+    playerSubtitle: document.getElementById('player-subtitle'),
+    playerServerSwitcher: document.getElementById('player-server-switcher'),
+    playerSpeed: document.getElementById('player-speed'),
+    videoEl: document.getElementById('video-element'),
+    playerStatus: document.getElementById('player-status'),
+    btnSkipBack: document.getElementById('btn-skip-back'),
+    btnSkipFwd: document.getElementById('btn-skip-fwd'),
+    playerEpNav: document.getElementById('player-ep-nav'),
+    btnPrevEp: document.getElementById('btn-prev-ep'),
+    btnNextEp: document.getElementById('btn-next-ep'),
+    // Settings modal
+    btnSources: document.getElementById('btn-sources'),
+    settingsModal: document.getElementById('settings-modal'),
+    settingsClose: document.getElementById('settings-close'),
+    customForm: document.getElementById('custom-stream-form'),
+    customTitle: document.getElementById('custom-title'),
+    customUrl: document.getElementById('custom-url'),
+    customType: document.getElementById('custom-type'),
+    btnClearHistory: document.getElementById('btn-clear-history')
+  };
+
+  function loadJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveJson(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // ignore storage quota issues
+    }
+  }
+
+  function getFeaturedItems() {
+    const featured = state.catalog.filter((i) => i.featured);
+    return featured.length ? featured : state.catalog.slice(0, 3);
+  }
+
+  function isInMyList(id) {
+    return state.myList.includes(id);
+  }
+
+  function toggleMyList(id) {
+    if (isInMyList(id)) {
+      state.myList = state.myList.filter((item) => item !== id);
+    } else {
+      state.myList = [id, ...state.myList];
+    }
+    saveJson(STORAGE_KEYS.MY_LIST, state.myList);
+    updateMyListBadge();
+    renderHero();
+    if (state.activeDetail && state.activeDetail.id === id) {
+      updateDetailListButton(id);
+    }
+    if (state.view === 'mylist') {
+      renderCatalog();
+    }
+  }
+
+  function updateMyListBadge() {
+    const count = state.myList.length;
+    dom.myListCount.textContent = String(count);
+    dom.myListCount.hidden = count === 0;
+  }
+
+  // Hero Rendering
+  function renderHero() {
+    const items = getFeaturedItems();
+    const item = items[state.heroIndex % items.length];
+    if (!item) return;
+
+    dom.heroBackdrop.style.backgroundImage = `url("${item.backdrop}")`;
+    dom.heroBadge.textContent = item.type === 'series' ? 'FEATURED SERIES' : 'FEATURED FILM';
+    dom.heroRating.textContent = `★ ${item.rating.toFixed(1)}`;
+    dom.heroYear.textContent = String(item.year);
+    dom.heroDuration.textContent = item.duration;
+    dom.heroTitle.textContent = item.title;
+    dom.heroOverview.textContent = item.overview;
+
+    dom.heroGenres.innerHTML = item.genres
+      .map((g) => `<span class="genre-tag">${escapeHtml(g)}</span>`)
+      .join('');
+
+    dom.heroPlayBtn.onclick = () => openPlayer(item);
+    dom.heroInfoBtn.onclick = () => openDetail(item);
+    dom.heroListBtn.onclick = () => toggleMyList(item.id);
+    dom.heroListBtn.querySelector('span').textContent = isInMyList(item.id)
+      ? 'In My List'
+      : 'My List';
+
+    dom.heroDots.innerHTML = items
+      .map(
+        (_, idx) =>
+          `<button class="hero-dot ${idx === state.heroIndex ? 'active' : ''}" data-idx="${idx}" aria-label="Show slide ${idx + 1}"></button>`
+      )
+      .join('');
+
+    dom.heroDots.querySelectorAll('.hero-dot').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.heroIndex = Number(btn.dataset.idx);
+        renderHero();
+        resetHeroTimer();
+      });
+    });
+  }
+
+  function resetHeroTimer() {
+    if (state.heroTimer) clearInterval(state.heroTimer);
+    state.heroTimer = setInterval(() => {
+      if (state.view === 'home' && !state.query && dom.playerModal.hidden && dom.detailModal.hidden) {
+        const items = getFeaturedItems();
+        state.heroIndex = (state.heroIndex + 1) % items.length;
+        renderHero();
+      }
+    }, 8000);
+  }
+
+  // Catalog & Rows Rendering
+  function renderCatalog() {
+    const isSearching = state.query.trim().length > 0;
+    const isHome = state.view === 'home' && !isSearching;
+
+    dom.heroSection.hidden = !isHome;
+    dom.filterBar.hidden = isHome;
+
+    if (isHome) {
+      renderHomeRows();
+    } else {
+      renderFilteredGrid();
+    }
+  }
+
+  function renderHomeRows() {
+    const sections = [];
+
+    // Continue Watching Row
+    const continueItems = Object.entries(state.progress)
+      .filter(([, p]) => p && p.time > 3 && p.duration > 0 && p.time / p.duration < 0.96)
+      .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
+      .map(([id]) => state.catalog.find((item) => item.id === id))
+      .filter(Boolean);
+
+    if (continueItems.length) {
+      sections.push({ title: 'Continue Watching', items: continueItems, showProgress: true });
+    }
+
+    sections.push({
+      title: 'Trending Now',
+      items: state.catalog.filter((i) => i.trending)
+    });
+    sections.push({
+      title: 'Movies',
+      items: state.catalog.filter((i) => i.type === 'movie')
+    });
+    sections.push({
+      title: 'Animated Features & Shorts',
+      items: state.catalog.filter((i) => i.type === 'animation')
+    });
+    sections.push({
+      title: 'Series & Anthologies',
+      items: state.catalog.filter((i) => i.type === 'series')
+    });
+
+    dom.catalogContainer.innerHTML = '';
+    sections.forEach((sec) => {
+      if (!sec.items.length) return;
+      const sectionEl = document.createElement('section');
+      sectionEl.className = 'row-section';
+      sectionEl.innerHTML = `
+        <div class="row-header">
+          <h2 class="row-title">${escapeHtml(sec.title)}</h2>
+          <div class="row-arrows">
+            <button class="row-arrow" data-dir="-1" aria-label="Scroll left">‹</button>
+            <button class="row-arrow" data-dir="1" aria-label="Scroll right">›</button>
+          </div>
+        </div>
+        <div class="row-track"></div>
+      `;
+      const track = sectionEl.querySelector('.row-track');
+      sec.items.forEach((item) => track.appendChild(createMediaCard(item, sec.showProgress)));
+
+      sectionEl.querySelectorAll('.row-arrow').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const dir = Number(btn.dataset.dir);
+          track.scrollBy({ left: dir * 560, behavior: 'smooth' });
+        });
+      });
+
+      dom.catalogContainer.appendChild(sectionEl);
+    });
+  }
+
+  function renderFilteredGrid() {
+    const q = state.query.trim().toLowerCase();
+    let items = [...state.catalog];
+
+    const headings = {
+      home: 'Search Results',
+      movie: 'Movies',
+      series: 'Series',
+      animation: 'Animation',
+      mylist: 'My List'
+    };
+
+    if (state.view === 'mylist') {
+      items = items.filter((i) => isInMyList(i.id));
+    } else if (state.view !== 'home') {
+      items = items.filter((i) => i.type === state.view);
+    }
+
+    // Build genre chips for current view
+    const genres = ['All', ...new Set(items.flatMap((i) => i.genres))];
+    if (!genres.includes(state.genre)) state.genre = 'All';
+
+    dom.viewHeading.textContent = q ? `Results for “${state.query.trim()}”` : headings[state.view];
+    dom.genreChips.innerHTML = genres
+      .map(
+        (g) =>
+          `<button class="genre-chip ${g === state.genre ? 'active' : ''}" data-genre="${escapeHtml(g)}">${escapeHtml(g)}</button>`
+      )
+      .join('');
+
+    dom.genreChips.querySelectorAll('.genre-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        state.genre = chip.dataset.genre;
+        renderFilteredGrid();
+      });
+    });
+
+    if (state.genre !== 'All') {
+      items = items.filter((i) => i.genres.includes(state.genre));
+    }
+
+    if (q) {
+      items = items.filter(
+        (i) =>
+          i.title.toLowerCase().includes(q) ||
+          i.overview.toLowerCase().includes(q) ||
+          i.director.toLowerCase().includes(q) ||
+          i.genres.some((g) => g.toLowerCase().includes(q))
+      );
+    }
+
+    dom.catalogContainer.innerHTML = '';
+    if (!items.length) {
+      dom.catalogContainer.innerHTML = `
+        <div class="empty-state">
+          <h3>No titles found</h3>
+          <p>Try a different search term, switch categories, or add a custom stream from Settings.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'catalog-grid';
+    items.forEach((item) => grid.appendChild(createMediaCard(item, true)));
+    dom.catalogContainer.appendChild(grid);
+  }
+
+  function createMediaCard(item, showProgress = false) {
+    const card = document.createElement('article');
+    card.className = 'media-card';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', `${item.title} (${item.year})`);
+
+    const prog = state.progress[item.id];
+    const pct =
+      showProgress && prog && prog.duration > 0
+        ? Math.min(100, Math.round((prog.time / prog.duration) * 100))
+        : 0;
+
+    card.innerHTML = `
+      <div class="card-poster-wrap">
+        <img class="card-poster" src="${item.poster}" alt="${escapeHtml(item.title)}" loading="lazy" />
+        <div class="card-top-badges">
+          <span class="badge-dark">${item.type === 'series' ? 'SERIES' : 'HD'}</span>
+          <span class="badge-dark badge-rating">★ ${item.rating.toFixed(1)}</span>
+        </div>
+        <div class="card-overlay">
+          <span class="card-play-circle" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          </span>
+        </div>
+        ${
+          pct > 1
+            ? `<div class="card-progress-bar"><div class="card-progress-fill" style="width:${pct}%"></div></div>`
+            : ''
+        }
+      </div>
+      <div class="card-info">
+        <h3 class="card-title">${escapeHtml(item.title)}</h3>
+        <div class="card-sub">
+          <span>${item.year} · ${escapeHtml(item.genres[0] || '')}</span>
+          <span>${escapeHtml(item.duration)}</span>
+        </div>
+      </div>
+    `;
+
+    card.addEventListener('click', () => openDetail(item));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openDetail(item);
+      }
+    });
+    return card;
+  }
+
+  // Detail Modal
+  function openDetail(item) {
+    state.activeDetail = item;
+    dom.detailHero.style.backgroundImage = `url("${item.backdrop}")`;
+    dom.detailTitle.textContent = item.title;
+    dom.detailMeta.innerHTML = `
+      <span class="rating-pill">★ ${item.rating.toFixed(1)}</span>
+      <span>${item.year}</span>
+      <span>${escapeHtml(item.duration)}</span>
+      <span class="quality-badge">AD-FREE HD</span>
+    `;
+    dom.detailOverview.textContent = item.overview;
+    dom.detailDirector.textContent = item.director;
+    dom.detailGenres.textContent = item.genres.join(', ');
+    dom.detailLicense.textContent = item.license;
+
+    const totalSources = item.seasons
+      ? item.seasons[0].episodes[0].sources.length
+      : item.sources.length;
+    dom.detailSourcesCount.textContent = `${totalSources} direct source${totalSources === 1 ? '' : 's'}`;
+
+    updateDetailListButton(item.id);
+    dom.detailPlayBtn.onclick = () => {
+      closeDetail();
+      openPlayer(item, 0, 0);
+    };
+    dom.detailListBtn.onclick = () => toggleMyList(item.id);
+
+    // Episodes for series
+    if (item.seasons && item.seasons.length) {
+      dom.detailEpisodesWrap.hidden = false;
+      dom.detailSeasonSelect.innerHTML = item.seasons
+        .map((s, idx) => `<option value="${idx}">Season ${s.seasonNumber}</option>`)
+        .join('');
+      const renderSeasonEpisodes = (seasonIdx) => {
+        const eps = item.seasons[seasonIdx].episodes;
+        dom.detailEpisodesList.innerHTML = '';
+        eps.forEach((ep, epIdx) => {
+          const btn = document.createElement('button');
+          btn.className = 'episode-item';
+          btn.innerHTML = `
+            <span class="episode-num">${ep.number}</span>
+            <div class="episode-info">
+              <div class="episode-title">${escapeHtml(ep.title)}</div>
+              <div class="episode-desc">${escapeHtml(ep.overview)}</div>
+            </div>
+            <span class="meta-text">${escapeHtml(ep.duration)}</span>
+          `;
+          btn.addEventListener('click', () => {
+            closeDetail();
+            openPlayer(item, seasonIdx, epIdx);
+          });
+          dom.detailEpisodesList.appendChild(btn);
+        });
+      };
+      dom.detailSeasonSelect.onchange = (e) => renderSeasonEpisodes(Number(e.target.value));
+      renderSeasonEpisodes(0);
+    } else {
+      dom.detailEpisodesWrap.hidden = true;
+    }
+
+    dom.detailModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+
+  function updateDetailListButton(id) {
+    dom.detailListBtn.textContent = isInMyList(id) ? '✓ In My List' : '+ My List';
+  }
+
+  function closeDetail() {
+    dom.detailModal.hidden = true;
+    state.activeDetail = null;
+    if (dom.playerModal.hidden) document.body.style.overflow = '';
+  }
+
+  // Ad-Free Video Player (MP4 + HLS via hls.js)
+  function openPlayer(item, seasonIdx = 0, episodeIdx = 0) {
+    state.player.item = item;
+    state.player.seasonIdx = seasonIdx;
+    state.player.episodeIdx = episodeIdx;
+    state.player.sourceIdx = 0;
+
+    dom.playerModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    loadCurrentMedia();
+  }
+
+  function getActiveMediaSources() {
+    const { item, seasonIdx, episodeIdx } = state.player;
+    if (!item) return [];
+    if (item.seasons && item.seasons[seasonIdx]) {
+      return item.seasons[seasonIdx].episodes[episodeIdx].sources || [];
+    }
+    return item.sources || [];
+  }
+
+  function loadCurrentMedia() {
+    const { item, seasonIdx, episodeIdx, sourceIdx } = state.player;
+    const sources = getActiveMediaSources();
+    const source = sources[sourceIdx] || sources[0];
+    if (!source) return;
+
+    dom.playerTitle.textContent = item.title;
+    if (item.seasons) {
+      const season = item.seasons[seasonIdx];
+      const ep = season.episodes[episodeIdx];
+      dom.playerSubtitle.textContent = `S${season.seasonNumber} · E${ep.number} — ${ep.title}`;
+      dom.playerEpNav.hidden = false;
+      dom.btnPrevEp.disabled = episodeIdx <= 0;
+      dom.btnNextEp.disabled = episodeIdx >= season.episodes.length - 1;
+    } else {
+      dom.playerSubtitle.textContent = `${item.year} · ${item.genres.join(' / ')} · Ad-Free Direct Stream`;
+      dom.playerEpNav.hidden = true;
+    }
+
+    // Server switcher
+    dom.playerServerSwitcher.innerHTML = '';
+    sources.forEach((src, idx) => {
+      const btn = document.createElement('button');
+      btn.className = `server-btn ${idx === sourceIdx ? 'active' : ''}`;
+      btn.textContent = src.label;
+      btn.addEventListener('click', () => {
+        if (state.player.sourceIdx === idx) return;
+        const currentTime = dom.videoEl.currentTime || 0;
+        state.player.sourceIdx = idx;
+        loadCurrentMedia();
+        dom.videoEl.addEventListener(
+          'loadedmetadata',
+          () => {
+            if (currentTime > 0) dom.videoEl.currentTime = currentTime;
+          },
+          { once: true }
+        );
+      });
+      dom.playerServerSwitcher.appendChild(btn);
+    });
+
+    destroyHls();
+    showStatus('Loading stream…');
+
+    const video = dom.videoEl;
+    const isHls = source.type === 'hls' || source.url.includes('.m3u8');
+
+    if (isHls && window.Hls && window.Hls.isSupported()) {
+      const hls = new window.Hls({ enableWorker: true });
+      state.player.hlsInstance = hls;
+      hls.loadSource(source.url);
+      hls.attachMedia(video);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        hideStatus();
+        restoreProgressIfAny(item.id);
+        video.play().catch(() => {});
+      });
+      hls.on(window.Hls.Events.ERROR, (_, data) => {
+        if (data.fatal) {
+          showStatus('HLS stream failed — try switching Server above.');
+        }
+      });
+    } else {
+      video.src = source.url;
+      video.onloadedmetadata = () => {
+        hideStatus();
+        restoreProgressIfAny(item.id);
+        video.play().catch(() => {});
+      };
+      video.onerror = () => {
+        showStatus('Stream failed to load — try another source.');
+      };
+    }
+
+    video.playbackRate = Number(dom.playerSpeed.value) || 1;
+  }
+
+  function restoreProgressIfAny(id) {
+    const saved = state.progress[id];
+    if (saved && saved.time > 3 && saved.duration > 0 && saved.time / saved.duration < 0.94) {
+      dom.videoEl.currentTime = saved.time;
+    }
+  }
+
+  function destroyHls() {
+    if (state.player.hlsInstance) {
+      state.player.hlsInstance.destroy();
+      state.player.hlsInstance = null;
+    }
+  }
+
+  function closePlayer() {
+    saveCurrentProgress();
+    destroyHls();
+    dom.videoEl.pause();
+    dom.videoEl.removeAttribute('src');
+    dom.videoEl.load();
+    dom.playerModal.hidden = true;
+    document.body.style.overflow = '';
+    renderCatalog();
+  }
+
+  function saveCurrentProgress() {
+    const { item } = state.player;
+    if (!item || !dom.videoEl.duration || Number.isNaN(dom.videoEl.duration)) return;
+    state.progress[item.id] = {
+      time: dom.videoEl.currentTime,
+      duration: dom.videoEl.duration,
+      updatedAt: Date.now()
+    };
+    saveJson(STORAGE_KEYS.PROGRESS, state.progress);
+  }
+
+  function showStatus(msg) {
+    dom.playerStatus.textContent = msg;
+    dom.playerStatus.hidden = false;
+  }
+
+  function hideStatus() {
+    dom.playerStatus.hidden = true;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // Event Listeners
+  window.addEventListener('scroll', () => {
+    dom.navbar.classList.toggle('scrolled', window.scrollY > 24);
+  });
+
+  dom.navLinks.forEach((link) => {
+    link.addEventListener('click', () => {
+      dom.navLinks.forEach((l) => l.classList.remove('active'));
+      link.classList.add('active');
+      state.view = link.dataset.view;
+      state.genre = 'All';
+      state.query = '';
+      dom.searchInput.value = '';
+      dom.searchClear.hidden = true;
+      renderCatalog();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+
+  document.getElementById('brand-logo').addEventListener('click', (e) => {
+    e.preventDefault();
+    document.getElementById('nav-home').click();
+  });
+
+  dom.searchInput.addEventListener('input', (e) => {
+    state.query = e.target.value;
+    dom.searchClear.hidden = !state.query.length;
+    renderCatalog();
+  });
+
+  dom.searchClear.addEventListener('click', () => {
+    state.query = '';
+    dom.searchInput.value = '';
+    dom.searchClear.hidden = true;
+    renderCatalog();
+    dom.searchInput.focus();
+  });
+
+  dom.detailClose.addEventListener('click', closeDetail);
+  dom.detailModal.addEventListener('click', (e) => {
+    if (e.target === dom.detailModal) closeDetail();
+  });
+
+  dom.playerBack.addEventListener('click', closePlayer);
+  dom.playerSpeed.addEventListener('change', (e) => {
+    dom.videoEl.playbackRate = Number(e.target.value) || 1;
+  });
+
+  dom.btnSkipBack.addEventListener('click', () => {
+    dom.videoEl.currentTime = Math.max(0, dom.videoEl.currentTime - 10);
+  });
+  dom.btnSkipFwd.addEventListener('click', () => {
+    dom.videoEl.currentTime = Math.min(dom.videoEl.duration || 0, dom.videoEl.currentTime + 10);
+  });
+
+  dom.btnPrevEp.addEventListener('click', () => {
+    if (state.player.episodeIdx > 0) {
+      state.player.episodeIdx -= 1;
+      state.player.sourceIdx = 0;
+      loadCurrentMedia();
+    }
+  });
+  dom.btnNextEp.addEventListener('click', () => {
+    const season = state.player.item?.seasons?.[state.player.seasonIdx];
+    if (season && state.player.episodeIdx < season.episodes.length - 1) {
+      state.player.episodeIdx += 1;
+      state.player.sourceIdx = 0;
+      loadCurrentMedia();
+    }
+  });
+
+  let lastProgressSave = 0;
+  dom.videoEl.addEventListener('timeupdate', () => {
+    const now = Date.now();
+    if (now - lastProgressSave > 4000) {
+      lastProgressSave = now;
+      saveCurrentProgress();
+    }
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!dom.playerModal.hidden) closePlayer();
+      else if (!dom.detailModal.hidden) closeDetail();
+      else if (!dom.settingsModal.hidden) dom.settingsModal.hidden = true;
+      return;
+    }
+
+    if (!dom.playerModal.hidden && document.activeElement?.tagName !== 'INPUT') {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (dom.videoEl.paused) dom.videoEl.play().catch(() => {});
+        else dom.videoEl.pause();
+      } else if (e.key === 'ArrowLeft') {
+        dom.videoEl.currentTime = Math.max(0, dom.videoEl.currentTime - 10);
+      } else if (e.key === 'ArrowRight') {
+        dom.videoEl.currentTime = Math.min(dom.videoEl.duration || 0, dom.videoEl.currentTime + 10);
+      } else if (e.key.toLowerCase() === 'f') {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        else dom.videoEl.requestFullscreen?.().catch(() => {});
+      }
+    }
+  });
+
+  // Settings / Add Custom Stream
+  dom.btnSources.addEventListener('click', () => {
+    dom.settingsModal.hidden = false;
+  });
+  dom.settingsClose.addEventListener('click', () => {
+    dom.settingsModal.hidden = true;
+  });
+  dom.settingsModal.addEventListener('click', (e) => {
+    if (e.target === dom.settingsModal) dom.settingsModal.hidden = true;
+  });
+
+  dom.customForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = dom.customTitle.value.trim();
+    const url = dom.customUrl.value.trim();
+    const type = dom.customType.value;
+    if (!title || !url) return;
+
+    const newItem = {
+      id: `custom-${Date.now()}`,
+      title,
+      type,
+      featured: false,
+      trending: true,
+      year: new Date().getFullYear(),
+      rating: 8.0,
+      duration: 'Custom',
+      director: 'User Added',
+      genres: ['Custom Stream'],
+      license: 'User Provided',
+      overview: `Custom ad-free stream loaded from ${url}`,
+      poster: makePosterSvg(title.slice(0, 18), 'CUSTOM STREAM', '#18181b', '#09090b', '#e50914'),
+      backdrop: makeBackdropSvg(title, '#18181b', '#09090b', '#e50914'),
+      sources: [
+        {
+          label: url.includes('.m3u8') ? 'Custom HLS' : 'Custom Direct',
+          type: url.includes('.m3u8') ? 'hls' : 'mp4',
+          url
+        }
+      ]
+    };
+
+    state.catalog.unshift(newItem);
+    const customList = loadJson(STORAGE_KEYS.CUSTOM, []);
+    customList.unshift(newItem);
+    saveJson(STORAGE_KEYS.CUSTOM, customList);
+
+    dom.customForm.reset();
+    dom.settingsModal.hidden = true;
+    renderCatalog();
+    openPlayer(newItem);
+  });
+
+  dom.btnClearHistory.addEventListener('click', () => {
+    state.progress = {};
+    saveJson(STORAGE_KEYS.PROGRESS, {});
+    dom.settingsModal.hidden = true;
+    renderCatalog();
+  });
+
+  // Initialize
+  updateMyListBadge();
+  renderHero();
+  resetHeroTimer();
+  renderCatalog();
+})();
