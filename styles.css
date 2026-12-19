@@ -1839,6 +1839,14 @@ button {
     border-radius: 20px 20px 0 0;
     border-bottom: none;
   }
+  #trailer-modal {
+    padding: 14px;
+    align-items: center;
+  }
+  #trailer-modal .trailer-sheet {
+    border-radius: 14px;
+    border-bottom: 1px solid var(--border);
+  }
   .modal-close {
     width: 44px;
     height: 44px;
