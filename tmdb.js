@@ -266,7 +266,7 @@ window.CINELOOMTV_TMDB = (() => {
 
   async function fetchDetails(tmdbId, mediaType) {
     const endpoint = mediaType === 'tv' ? `/tv/${tmdbId}` : `/movie/${tmdbId}`;
-    const data = await request(endpoint, { append_to_response: 'videos,credits,recommendations' });
+    const data = await request(endpoint, { append_to_response: 'videos,credits' });
 
     let director = '—';
     if (mediaType === 'tv') {
@@ -278,11 +278,6 @@ window.CINELOOMTV_TMDB = (() => {
         .map((c) => c.name);
       director = dirs.length ? dirs.slice(0, 2).join(', ') : '—';
     }
-
-    const cast = (data.credits?.cast || [])
-      .slice(0, 6)
-      .map((c) => c.name)
-      .filter(Boolean);
 
     const duration =
       mediaType === 'tv'
@@ -302,7 +297,7 @@ window.CINELOOMTV_TMDB = (() => {
           id: `yt-${trailer.key}`,
           label: 'Trailer',
           type: 'iframe',
-          url: `https://www.youtube.com/embed/${trailer.key}?autoplay=1&mute=0&rel=0`
+          url: `https://www.youtube.com/embed/${trailer.key}?autoplay=1&rel=0`
         }
       : null;
 
@@ -317,18 +312,12 @@ window.CINELOOMTV_TMDB = (() => {
             }))
         : undefined;
 
-    const recommendations = (data.recommendations?.results || [])
-      .slice(0, 10)
-      .map((r) => normalizeItem(r, mediaType));
-
     return {
       director,
-      cast,
       duration,
       genres: (data.genres || []).map((g) => g.name),
       overview: data.overview || 'No synopsis available.',
       trailerSource,
-      recommendations,
       seasons:
         validSeasons && validSeasons.length
           ? validSeasons
