@@ -1,7 +1,7 @@
 {
-  "name": "CineloomTV — Ad-Free HD Streaming",
+  "name": "CineloomTV — HD Streaming",
   "short_name": "CineloomTV",
-  "description": "Watch open-licensed movies, series, and animations in HD with zero ads.",
+  "description": "Watch movies, series, and animations in HD.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#09090b",

@@ -609,7 +609,7 @@
       <span class="rating-pill">★ ${item.rating.toFixed(1)}</span>
       <span>${item.year}</span>
       <span>${escapeHtml(item.duration)}</span>
-      <span class="quality-badge">AD-FREE HD</span>
+      <span class="quality-badge">HD</span>
     `;
     dom.detailOverview.textContent = item.overview;
     dom.detailDirector.textContent = item.director;
@@ -870,8 +870,8 @@
         : item.sources || []
     ).map((s, i) => ({
       id: s.id || `direct-${i + 1}`,
-      badge: 'AD-FREE',
-      badgeTone: 'green',
+      badge: 'HD',
+      badgeTone: 'gold',
       ...s
     }));
     const configuredEmbeds = buildConfiguredEmbedSources(item, seasonIdx, episodeIdx).map((s) => ({
