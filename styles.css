@@ -844,6 +844,12 @@ button {
   color: var(--text);
 }
 
+.load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+
 /* Mobile Bottom Navigation */
 .mobile-nav {
   display: none;

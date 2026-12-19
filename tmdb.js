@@ -1,15 +1,13 @@
 /**
  * CineloomTV TMDB API Client (Vanilla JS)
  * Supports both TMDB v3 API Key and v4 Read Access Token (Bearer).
- * Reads key from window.CINELOOMTV_CONFIG.tmdbApiKey (GitHub Variables)
- * or localStorage override (Settings modal).
+ * Reads key from window.CINELOOMTV_CONFIG.tmdbApiKey (GitHub Variables).
  */
 window.CINELOOMTV_TMDB = (() => {
   'use strict';
 
   const BASE = 'https://api.themoviedb.org/3';
   const IMG_BASE = 'https://image.tmdb.org/t/p';
-  const LOCAL_KEY_STORAGE = 'cineloomtv_tmdb_key_v1';
 
   const GENRE_MAP = {
     28: 'Action',
@@ -38,23 +36,7 @@ window.CINELOOMTV_TMDB = (() => {
   };
 
   function getApiKey() {
-    try {
-      const local = (localStorage.getItem(LOCAL_KEY_STORAGE) || '').trim();
-      if (local) return local;
-    } catch {
-      // ignore
-    }
     return (window.CINELOOMTV_CONFIG?.tmdbApiKey || '').trim();
-  }
-
-  function setLocalApiKey(key) {
-    try {
-      const clean = (key || '').trim();
-      if (clean) localStorage.setItem(LOCAL_KEY_STORAGE, clean);
-      else localStorage.removeItem(LOCAL_KEY_STORAGE);
-    } catch {
-      // ignore
-    }
   }
 
   function isConfigured() {
@@ -86,17 +68,15 @@ window.CINELOOMTV_TMDB = (() => {
   }
 
   function fallbackPoster(title, sub) {
-    if (typeof window.makePosterSvg === 'function') {
-      return window.makePosterSvg(title.slice(0, 18), sub, '#18181b', '#09090b', '#e50914');
-    }
-    return '';
+    const safeTitle = String(title || '').slice(0, 18).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const safeSub = String(sub || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#18181b"/><stop offset="100%" stop-color="#09090b"/></linearGradient></defs><rect width="400" height="600" fill="url(#bg)"/><rect x="28" y="34" width="38" height="4" rx="2" fill="#e50914"/><text x="28" y="510" fill="#f4f4f5" font-family="Inter,system-ui,sans-serif" font-size="30" font-weight="800">${safeTitle}</text><text x="28" y="544" fill="#a1a1aa" font-family="Inter,system-ui,sans-serif" font-size="15">${safeSub}</text></svg>`;
+    return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
   }
 
-  function fallbackBackdrop(title) {
-    if (typeof window.makeBackdropSvg === 'function') {
-      return window.makeBackdropSvg(title, '#18181b', '#09090b', '#e50914');
-    }
-    return '';
+  function fallbackBackdrop() {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1a1a22"/><stop offset="100%" stop-color="#09090b"/></linearGradient></defs><rect width="1280" height="720" fill="url(#bg)"/></svg>`;
+    return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
   }
 
   function normalizeItem(raw, forcedMediaType) {
@@ -126,6 +106,7 @@ window.CINELOOMTV_TMDB = (() => {
       tmdbId: raw.id,
       mediaType,
       type: appType,
+      isAnimation,
       isTmdb: true,
       featured: false,
       trending: false,
@@ -144,20 +125,35 @@ window.CINELOOMTV_TMDB = (() => {
         ? `${IMG_BASE}/w1280${raw.backdrop_path}`
         : raw.poster_path
         ? `${IMG_BASE}/w1280${raw.poster_path}`
-        : fallbackBackdrop(title),
+        : fallbackBackdrop(),
       sources: [],
-      seasons: mediaType === 'tv' ? [{ seasonNumber: 1, episodes: [] }] : undefined
+      seasons: mediaType === 'tv' ? [{ seasonNumber: 1, episodes: null }] : undefined
     };
   }
 
+  function dedupeItems(items) {
+    const seen = new Set();
+    const out = [];
+    items.forEach((it) => {
+      if (it && !seen.has(it.id)) {
+        seen.add(it.id);
+        out.push(it);
+      }
+    });
+    return out;
+  }
+
   async function fetchHomeCatalog() {
-    const [trendingRes, popMoviesRes, topMoviesRes, popTvRes, animRes] = await Promise.all([
-      request('/trending/all/week'),
-      request('/movie/popular'),
-      request('/movie/top_rated'),
-      request('/tv/popular'),
-      request('/discover/movie', { with_genres: 16, sort_by: 'popularity.desc' })
-    ]);
+    const [trendingRes, popMoviesRes, topMoviesRes, popTvRes, topTvRes, animMoviesRes, animTvRes] =
+      await Promise.all([
+        request('/trending/all/week'),
+        request('/movie/popular'),
+        request('/movie/top_rated'),
+        request('/tv/popular'),
+        request('/tv/top_rated'),
+        request('/discover/movie', { with_genres: 16, sort_by: 'popularity.desc' }),
+        request('/discover/tv', { with_genres: 16, sort_by: 'popularity.desc' })
+      ]);
 
     const trending = (trendingRes.results || [])
       .filter((r) => r.media_type === 'movie' || r.media_type === 'tv')
@@ -169,33 +165,95 @@ window.CINELOOMTV_TMDB = (() => {
         return item;
       });
 
-    const popularMovies = (popMoviesRes.results || [])
-      .slice(0, 16)
-      .map((r) => normalizeItem(r, 'movie'));
+    const popularMovies = (popMoviesRes.results || []).map((r) => normalizeItem(r, 'movie'));
+    const topRatedMovies = (topMoviesRes.results || []).map((r) => normalizeItem(r, 'movie'));
+    const popularSeries = (popTvRes.results || []).map((r) => normalizeItem(r, 'tv'));
+    const topRatedSeries = (topTvRes.results || []).map((r) => normalizeItem(r, 'tv'));
 
-    const topRatedMovies = (topMoviesRes.results || [])
-      .slice(0, 16)
-      .map((r) => normalizeItem(r, 'movie'));
+    const animMovies = (animMoviesRes.results || []).map((r) => {
+      const item = normalizeItem(r, 'movie');
+      item.type = 'animation';
+      item.isAnimation = true;
+      return item;
+    });
+    const animTv = (animTvRes.results || []).map((r) => {
+      const item = normalizeItem(r, 'tv');
+      item.type = 'animation';
+      item.isAnimation = true;
+      return item;
+    });
 
-    const popularSeries = (popTvRes.results || [])
-      .slice(0, 16)
-      .map((r) => normalizeItem(r, 'tv'));
-
-    const animated = (animRes.results || [])
-      .slice(0, 16)
-      .map((r) => {
-        const item = normalizeItem(r, 'movie');
-        item.type = 'animation';
-        return item;
-      });
+    // Interleave animated movies & animated series for variety
+    const animated = [];
+    const maxAnim = Math.max(animMovies.length, animTv.length);
+    for (let i = 0; i < maxAnim; i += 1) {
+      if (animMovies[i]) animated.push(animMovies[i]);
+      if (animTv[i]) animated.push(animTv[i]);
+    }
 
     return {
       trending,
       popularMovies,
       topRatedMovies,
       popularSeries,
-      animated
+      topRatedSeries,
+      animated: dedupeItems(animated)
     };
+  }
+
+  async function fetchCategoryPage(category, page = 1) {
+    if (category === 'movie') {
+      const data = await request('/discover/movie', {
+        sort_by: 'popularity.desc',
+        page
+      });
+      return {
+        items: (data.results || []).map((r) => normalizeItem(r, 'movie')),
+        totalPages: Math.min(data.total_pages || 1, 500)
+      };
+    }
+
+    if (category === 'series') {
+      const data = await request('/discover/tv', {
+        sort_by: 'popularity.desc',
+        page
+      });
+      return {
+        items: (data.results || []).map((r) => normalizeItem(r, 'tv')),
+        totalPages: Math.min(data.total_pages || 1, 500)
+      };
+    }
+
+    if (category === 'animation') {
+      const [mData, tData] = await Promise.all([
+        request('/discover/movie', { with_genres: 16, sort_by: 'popularity.desc', page }),
+        request('/discover/tv', { with_genres: 16, sort_by: 'popularity.desc', page })
+      ]);
+      const movies = (mData.results || []).map((r) => {
+        const it = normalizeItem(r, 'movie');
+        it.type = 'animation';
+        it.isAnimation = true;
+        return it;
+      });
+      const shows = (tData.results || []).map((r) => {
+        const it = normalizeItem(r, 'tv');
+        it.type = 'animation';
+        it.isAnimation = true;
+        return it;
+      });
+      const interleaved = [];
+      const maxLen = Math.max(movies.length, shows.length);
+      for (let i = 0; i < maxLen; i += 1) {
+        if (movies[i]) interleaved.push(movies[i]);
+        if (shows[i]) interleaved.push(shows[i]);
+      }
+      return {
+        items: dedupeItems(interleaved),
+        totalPages: Math.min(Math.max(mData.total_pages || 1, tData.total_pages || 1), 500)
+      };
+    }
+
+    return { items: [], totalPages: 1 };
   }
 
   async function searchMulti(query) {
@@ -236,7 +294,7 @@ window.CINELOOMTV_TMDB = (() => {
     const trailerSource = trailer
       ? {
           id: `yt-${trailer.key}`,
-          label: 'Official Trailer',
+          label: 'Trailer',
           type: 'iframe',
           url: `https://www.youtube.com/embed/${trailer.key}?autoplay=1&rel=0`
         }
@@ -259,7 +317,12 @@ window.CINELOOMTV_TMDB = (() => {
       genres: (data.genres || []).map((g) => g.name),
       overview: data.overview || 'No synopsis available.',
       trailerSource,
-      seasons: validSeasons && validSeasons.length ? validSeasons : mediaType === 'tv' ? [{ seasonNumber: 1, episodes: null }] : undefined
+      seasons:
+        validSeasons && validSeasons.length
+          ? validSeasons
+          : mediaType === 'tv'
+          ? [{ seasonNumber: 1, episodes: null }]
+          : undefined
     };
   }
 
@@ -276,9 +339,9 @@ window.CINELOOMTV_TMDB = (() => {
 
   return {
     getApiKey,
-    setLocalApiKey,
     isConfigured,
     fetchHomeCatalog,
+    fetchCategoryPage,
     searchMulti,
     fetchDetails,
     fetchSeasonEpisodes

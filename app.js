@@ -14,9 +14,14 @@
   const FAILED_TTL_MS = 24 * 60 * 60 * 1000;
 
   const state = {
-    catalog: [...window.CINELOOMTV_CATALOG],
+    catalog: [],
     tmdbHome: null,
     tmdbSearchResults: null,
+    categoryPages: {
+      movie: { items: [], page: 0, totalPages: 1, loading: false },
+      series: { items: [], page: 0, totalPages: 1, loading: false },
+      animation: { items: [], page: 0, totalPages: 1, loading: false }
+    },
     searchTimer: null,
     view: 'home',
     genre: 'All',
@@ -40,11 +45,6 @@
       upNextTimer: null
     }
   };
-
-  const savedCustom = loadJson(STORAGE_KEYS.CUSTOM, []);
-  if (Array.isArray(savedCustom) && savedCustom.length) {
-    state.catalog = [...savedCustom, ...state.catalog];
-  }
 
   const dom = {
     navbar: document.getElementById('navbar'),
@@ -155,8 +155,14 @@
   }
 
   function findItemById(id) {
+    const catItems = [
+      ...state.categoryPages.movie.items,
+      ...state.categoryPages.series.items,
+      ...state.categoryPages.animation.items
+    ];
     return (
       state.catalog.find((c) => c.id === id) ||
+      catItems.find((c) => c.id === id) ||
       (state.tmdbSearchResults || []).find((c) => c.id === id) ||
       state.myListItems[id] ||
       null
@@ -202,7 +208,7 @@
     if (!item) return;
 
     dom.heroBackdrop.style.backgroundImage = `url("${item.backdrop}")`;
-    dom.heroBadge.textContent = item.type === 'series' ? 'FEATURED SERIES' : 'FEATURED FILM';
+    dom.heroBadge.textContent = item.mediaType === 'tv' ? 'FEATURED SERIES' : 'FEATURED FILM';
     dom.heroRating.textContent = `★ ${item.rating.toFixed(1)}`;
     dom.heroYear.textContent = String(item.year);
     dom.heroDuration.textContent = item.duration;
@@ -241,10 +247,43 @@
     state.heroTimer = setInterval(() => {
       if (state.view === 'home' && !state.query && dom.playerModal.hidden && dom.detailModal.hidden) {
         const items = getFeaturedItems();
+        if (!items.length) return;
         state.heroIndex = (state.heroIndex + 1) % items.length;
         renderHero();
       }
     }, 8000);
+  }
+
+  // Paginated TMDB Category Loader
+  async function loadMoreCategory(category, pagesToFetch = 1) {
+    const bucket = state.categoryPages[category];
+    if (!bucket || bucket.loading || !window.CINELOOMTV_TMDB?.isConfigured()) return;
+    if (bucket.page > 0 && bucket.page >= bucket.totalPages) return;
+
+    bucket.loading = true;
+    renderCatalog();
+
+    try {
+      for (let i = 0; i < pagesToFetch; i += 1) {
+        const nextPage = bucket.page + 1;
+        if (bucket.page > 0 && nextPage > bucket.totalPages) break;
+        const res = await window.CINELOOMTV_TMDB.fetchCategoryPage(category, nextPage);
+        bucket.page = nextPage;
+        bucket.totalPages = res.totalPages || 1;
+        const existingIds = new Set(bucket.items.map((x) => x.id));
+        res.items.forEach((it) => {
+          if (!existingIds.has(it.id)) {
+            existingIds.add(it.id);
+            bucket.items.push(it);
+          }
+        });
+      }
+    } catch {
+      showToast('Could not load more titles from TMDB');
+    } finally {
+      bucket.loading = false;
+      renderCatalog();
+    }
   }
 
   // Catalog & Rows Rendering
@@ -280,29 +319,21 @@
       sections.push({ title: 'Popular Movies', items: state.tmdbHome.popularMovies });
       sections.push({ title: 'Popular Series', items: state.tmdbHome.popularSeries });
       sections.push({ title: 'Top Rated Movies', items: state.tmdbHome.topRatedMovies });
-      sections.push({ title: 'Animated Picks', items: state.tmdbHome.animated });
-      sections.push({ title: 'Open-Licensed Direct HD', items: window.CINELOOMTV_CATALOG });
-    } else {
-      sections.push({
-        title: 'Top Trending',
-        items: state.catalog.filter((i) => i.trending),
-        ranked: true
-      });
-      sections.push({
-        title: 'Movies',
-        items: state.catalog.filter((i) => i.type === 'movie')
-      });
-      sections.push({
-        title: 'Animated Features & Shorts',
-        items: state.catalog.filter((i) => i.type === 'animation')
-      });
-      sections.push({
-        title: 'Series & Anthologies',
-        items: state.catalog.filter((i) => i.type === 'series')
-      });
+      sections.push({ title: 'Top Rated Series', items: state.tmdbHome.topRatedSeries });
+      sections.push({ title: 'Animation & Anime', items: state.tmdbHome.animated });
     }
 
     dom.catalogContainer.innerHTML = '';
+    if (!sections.length) {
+      dom.catalogContainer.innerHTML = `
+        <div class="empty-state">
+          <h3>Loading catalog…</h3>
+          <p>Fetching movies, series, and animations from TMDB.</p>
+        </div>
+      `;
+      return;
+    }
+
     sections.forEach((sec) => {
       if (!sec.items.length) return;
       const sectionEl = document.createElement('section');
@@ -348,21 +379,45 @@
 
   function renderFilteredGrid() {
     const q = state.query.trim().toLowerCase();
-    let items = q && state.tmdbSearchResults ? [...state.tmdbSearchResults] : [...state.catalog];
+    const isCategoryView = !q && ['movie', 'series', 'animation'].includes(state.view);
+    const bucket = isCategoryView ? state.categoryPages[state.view] : null;
+
+    if (bucket && bucket.page === 0 && !bucket.loading && window.CINELOOMTV_TMDB?.isConfigured()) {
+      loadMoreCategory(state.view, 2);
+    }
+
+    let items = [];
+    if (q) {
+      items = state.tmdbSearchResults ? [...state.tmdbSearchResults] : [...state.catalog];
+    } else if (state.view === 'mylist') {
+      items = state.myList.map((id) => findItemById(id)).filter(Boolean);
+    } else if (bucket) {
+      // Combine paginated discover items + any matching home items
+      const seen = new Set();
+      const addIfMatch = (it) => {
+        if (!it || seen.has(it.id)) return;
+        const match =
+          state.view === 'animation'
+            ? it.type === 'animation' || it.isAnimation
+            : state.view === 'series'
+            ? it.mediaType === 'tv'
+            : it.mediaType === 'movie';
+        if (match) {
+          seen.add(it.id);
+          items.push(it);
+        }
+      };
+      bucket.items.forEach(addIfMatch);
+      state.catalog.forEach(addIfMatch);
+    }
 
     const headings = {
       home: 'Search Results',
       movie: 'Movies',
       series: 'Series',
-      animation: 'Animation',
+      animation: 'Animation & Anime',
       mylist: 'My List'
     };
-
-    if (state.view === 'mylist' && !q) {
-      items = state.myList.map((id) => findItemById(id)).filter(Boolean);
-    } else if (state.view !== 'home' && !q) {
-      items = items.filter((i) => i.type === state.view);
-    }
 
     const genres = ['All', ...new Set(items.flatMap((i) => i.genres))];
     if (!genres.includes(state.genre)) state.genre = 'All';
@@ -402,9 +457,11 @@
     if (!items.length) {
       dom.catalogContainer.innerHTML = `
         <div class="empty-state">
-          <h3>No titles found</h3>
+          <h3>${bucket?.loading ? 'Loading titles…' : 'No titles found'}</h3>
           <p>${
-            state.view === 'mylist'
+            bucket?.loading
+              ? 'Fetching catalog from TMDB.'
+              : state.view === 'mylist'
               ? 'Tap the bookmark icon on any poster to save it here.'
               : 'Try a different search term or switch categories.'
           }</p>
@@ -417,6 +474,18 @@
     grid.className = 'catalog-grid';
     items.forEach((item) => grid.appendChild(createMediaCard(item, true)));
     dom.catalogContainer.appendChild(grid);
+
+    if (bucket && bucket.page < bucket.totalPages) {
+      const wrap = document.createElement('div');
+      wrap.className = 'load-more-wrap';
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-secondary';
+      btn.textContent = bucket.loading ? 'Loading more…' : 'Load More';
+      btn.disabled = bucket.loading;
+      btn.addEventListener('click', () => loadMoreCategory(state.view, 1));
+      wrap.appendChild(btn);
+      dom.catalogContainer.appendChild(wrap);
+    }
   }
 
   function createMediaCard(item, showProgress = false) {
@@ -690,8 +759,15 @@
     const seasonNum = item.seasons?.[seasonIdx]?.seasonNumber ?? 1;
     const epNum = item.seasons?.[seasonIdx]?.episodes?.[episodeIdx]?.number ?? episodeIdx + 1;
 
-    return [...rawServers]
+    const validServers = [...rawServers]
       .filter((s) => s && typeof s.name === 'string' && typeof s.template === 'string')
+      .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))
+      .map((s, idx) => ({
+        ...s,
+        displayName: `Server ${idx + 1}`
+      }));
+
+    return validServers
       .sort((a, b) => {
         const fa = failedIds.has(a.id || a.name) ? 1 : 0;
         const fb = failedIds.has(b.id || b.name) ? 1 : 0;
@@ -708,7 +784,8 @@
           .replace(/\{episode\}/g, String(epNum));
         return {
           id: s.id || `embed-${idx + 1}`,
-          label: s.name,
+          label: s.displayName,
+          badge: s.badge || '',
           type: 'iframe',
           url
         };
@@ -1362,13 +1439,12 @@
         });
       };
 
-      addAll(loadJson(STORAGE_KEYS.CUSTOM, []));
       addAll(home.trending);
       addAll(home.popularMovies);
       addAll(home.popularSeries);
       addAll(home.topRatedMovies);
+      addAll(home.topRatedSeries);
       addAll(home.animated);
-      addAll(window.CINELOOMTV_CATALOG);
 
       state.catalog = merged;
       state.heroIndex = 0;
