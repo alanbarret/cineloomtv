@@ -64,6 +64,7 @@
     heroOverview: document.getElementById('hero-overview'),
     heroGenres: document.getElementById('hero-genres'),
     heroPlayBtn: document.getElementById('hero-play-btn'),
+    heroTrailerBtn: document.getElementById('hero-trailer-btn'),
     heroInfoBtn: document.getElementById('hero-info-btn'),
     heroListBtn: document.getElementById('hero-list-btn'),
     heroDots: document.getElementById('hero-dots'),
@@ -84,6 +85,7 @@
     detailLicense: document.getElementById('detail-license'),
     detailSourcesCount: document.getElementById('detail-sources-count'),
     detailPlayBtn: document.getElementById('detail-play-btn'),
+    detailTrailerBtn: document.getElementById('detail-trailer-btn'),
     detailListBtn: document.getElementById('detail-list-btn'),
     detailEpisodesWrap: document.getElementById('detail-episodes-wrap'),
     detailSeasonSelect: document.getElementById('detail-season-select'),
@@ -115,6 +117,11 @@
     playerEpNav: document.getElementById('player-ep-nav'),
     btnPrevEp: document.getElementById('btn-prev-ep'),
     btnNextEp: document.getElementById('btn-next-ep'),
+    // Trailer modal
+    trailerModal: document.getElementById('trailer-modal'),
+    trailerTitle: document.getElementById('trailer-title'),
+    trailerClose: document.getElementById('trailer-close'),
+    trailerIframe: document.getElementById('trailer-iframe'),
     // Toast
     toast: document.getElementById('toast')
   };
@@ -220,6 +227,7 @@
       .join('');
 
     dom.heroPlayBtn.onclick = () => openPlayer(item);
+    dom.heroTrailerBtn.onclick = () => openTrailer(item);
     dom.heroInfoBtn.onclick = () => openDetail(item);
     dom.heroListBtn.onclick = () => toggleMyList(item.id, item);
     dom.heroListBtn.querySelector('span').textContent = isInMyList(item.id)
@@ -610,9 +618,8 @@
 
     const configuredCount = (window.CINELOOMTV_CONFIG?.embedServers || []).length;
     const directCount = item.seasons?.[0]?.episodes?.[0]?.sources?.length ?? item.sources?.length ?? 0;
-    const trailerCount = item.trailerSource ? 1 : 0;
-    const totalSources = directCount + configuredCount + trailerCount;
-    dom.detailSourcesCount.textContent = `${totalSources} source${totalSources === 1 ? '' : 's'} available`;
+    const totalSources = directCount + configuredCount;
+    dom.detailSourcesCount.textContent = `${totalSources} server${totalSources === 1 ? '' : 's'} available`;
   }
 
   // Detail Modal
@@ -627,6 +634,7 @@
       closeDetail({ skipHistory: true });
       openPlayer(item, 0, 0, { replaceHistory: true });
     };
+    dom.detailTrailerBtn.onclick = () => openTrailer(item);
     dom.detailListBtn.onclick = () => toggleMyList(item.id, item);
 
     const setupSeasonsUi = () => {
@@ -810,6 +818,49 @@
     renderServerGrid();
   }
 
+  async function openTrailer(item) {
+    if (!item) return;
+    if (!item.trailerSource && item.isTmdb && !item.detailsLoaded && window.CINELOOMTV_TMDB?.isConfigured()) {
+      showToast('Loading trailer…');
+      try {
+        const details = await window.CINELOOMTV_TMDB.fetchDetails(item.tmdbId, item.mediaType);
+        item.director = details.director;
+        item.duration = details.duration;
+        if (details.genres.length) item.genres = details.genres;
+        item.overview = details.overview;
+        item.trailerSource = details.trailerSource;
+        if (details.seasons) item.seasons = details.seasons;
+        item.detailsLoaded = true;
+      } catch {
+        // handled below
+      }
+    }
+
+    if (!item.trailerSource?.url) {
+      showToast('No official trailer available for this title');
+      return;
+    }
+
+    dom.trailerTitle.textContent = `${item.title} — Official Trailer`;
+    dom.trailerIframe.src = item.trailerSource.url;
+    dom.trailerModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    history.pushState({ view: state.view, modal: 'trailer', itemId: item.id }, '', `#trailer/${item.id}`);
+  }
+
+  function closeTrailer({ fromPopstate = false } = {}) {
+    if (dom.trailerModal.hidden) return;
+    if (!fromPopstate && history.state?.modal === 'trailer') {
+      history.back();
+      return;
+    }
+    dom.trailerIframe.src = 'about:blank';
+    dom.trailerModal.hidden = true;
+    if (dom.playerModal.hidden && dom.detailModal.hidden) {
+      document.body.style.overflow = '';
+    }
+  }
+
   function getActiveMediaSources() {
     const { item, seasonIdx, episodeIdx } = state.player;
     if (!item) return [];
@@ -828,13 +879,10 @@
       badgeTone: s.badge === 'AD-FREE' || s.badge === 'ADS FREE' ? 'green' : 'gold',
       ...s
     }));
-    const trailerList = item.trailerSource
-      ? [{ badge: 'AD-FREE', badgeTone: 'green', ...item.trailerSource, label: 'Trailer' }]
-      : [];
 
     const combined = item.isTmdb
-      ? [...configuredEmbeds, ...directSources, ...trailerList]
-      : [...directSources, ...configuredEmbeds, ...trailerList];
+      ? [...configuredEmbeds, ...directSources]
+      : [...directSources, ...configuredEmbeds];
 
     if (state.favServer) {
       const favIdx = combined.findIndex((s) => getSourceKey(s) === state.favServer);
@@ -1229,6 +1277,9 @@
     const targetView = e.state?.view || 'home';
     const targetModal = e.state?.modal || null;
 
+    if (!dom.trailerModal.hidden && targetModal !== 'trailer') {
+      closeTrailer({ fromPopstate: true });
+    }
     if (!dom.playerModal.hidden && targetModal !== 'player') {
       closePlayer({ fromPopstate: true });
     }
@@ -1301,6 +1352,11 @@
   dom.detailClose.addEventListener('click', () => closeDetail());
   dom.detailModal.addEventListener('click', (e) => {
     if (e.target === dom.detailModal) closeDetail();
+  });
+
+  dom.trailerClose.addEventListener('click', () => closeTrailer());
+  dom.trailerModal.addEventListener('click', (e) => {
+    if (e.target === dom.trailerModal) closeTrailer();
   });
 
   dom.btnServerDown.addEventListener('click', () => switchToNextSource('manual'));
@@ -1392,14 +1448,15 @@
   window.addEventListener('keydown', (e) => {
     const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
 
-    if (e.key === '/' && !inInput && dom.playerModal.hidden && dom.detailModal.hidden) {
+    if (e.key === '/' && !inInput && dom.playerModal.hidden && dom.detailModal.hidden && dom.trailerModal.hidden) {
       e.preventDefault();
       dom.searchInput.focus();
       return;
     }
 
     if (e.key === 'Escape') {
-      if (!dom.playerModal.hidden) closePlayer();
+      if (!dom.trailerModal.hidden) closeTrailer();
+      else if (!dom.playerModal.hidden) closePlayer();
       else if (!dom.detailModal.hidden) closeDetail();
       return;
     }

@@ -1002,7 +1002,43 @@ button {
 
 .detail-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+/* Trailer Modal */
+.trailer-sheet {
+  max-width: 860px;
+  overflow: hidden;
+}
+
+.trailer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.trailer-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 12px;
+}
+
+.trailer-close {
+  position: static;
+  flex-shrink: 0;
+}
+
+.trailer-stage {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
 }
 
 .detail-body {
@@ -1725,11 +1761,13 @@ button {
   #hero-play-btn {
     flex: 1;
   }
+  #hero-info-btn,
   #hero-list-btn {
-    width: 44px;
+    width: 42px;
     padding: 0;
     flex-shrink: 0;
   }
+  #hero-info-btn span,
   #hero-list-btn span {
     display: none;
   }
