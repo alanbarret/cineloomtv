@@ -344,11 +344,11 @@
 
     if (state.tmdbHome) {
       sections.push({ title: 'Top Trending', items: state.tmdbHome.trending, ranked: true });
-      sections.push({ title: 'Popular Movies', items: state.tmdbHome.popularMovies });
-      sections.push({ title: 'Popular Series', items: state.tmdbHome.popularSeries });
       sections.push({ title: 'Top Rated Movies', items: state.tmdbHome.topRatedMovies });
       sections.push({ title: 'Top Rated Series', items: state.tmdbHome.topRatedSeries });
-      sections.push({ title: 'Animation & Anime', items: state.tmdbHome.animated });
+      sections.push({ title: 'Top Rated Animation & Anime', items: state.tmdbHome.animated });
+      sections.push({ title: 'Popular Movies', items: state.tmdbHome.popularMovies });
+      sections.push({ title: 'Popular Series', items: state.tmdbHome.popularSeries });
     }
 
     dom.catalogContainer.innerHTML = '';
@@ -420,23 +420,14 @@
     } else if (state.view === 'mylist') {
       items = state.myList.map((id) => findItemById(id)).filter(Boolean);
     } else if (bucket) {
-      // Combine paginated discover items + any matching home items
       const seen = new Set();
-      const addIfMatch = (it) => {
-        if (!it || seen.has(it.id)) return;
-        const match =
-          state.view === 'animation'
-            ? it.type === 'animation' || it.isAnimation
-            : state.view === 'series'
-            ? it.mediaType === 'tv'
-            : it.mediaType === 'movie';
-        if (match) {
+      bucket.items.forEach((it) => {
+        if (it && !seen.has(it.id)) {
           seen.add(it.id);
           items.push(it);
         }
-      };
-      bucket.items.forEach(addIfMatch);
-      state.catalog.forEach(addIfMatch);
+      });
+      items.sort((a, b) => (b.rating || 0) - (a.rating || 0));
     }
 
     const headings = {

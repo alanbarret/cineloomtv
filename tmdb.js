@@ -151,8 +151,16 @@ window.CINELOOMTV_TMDB = (() => {
         request('/movie/top_rated'),
         request('/tv/popular'),
         request('/tv/top_rated'),
-        request('/discover/movie', { with_genres: 16, sort_by: 'popularity.desc' }),
-        request('/discover/tv', { with_genres: 16, sort_by: 'popularity.desc' })
+        request('/discover/movie', {
+          with_genres: 16,
+          sort_by: 'vote_average.desc',
+          'vote_count.gte': 300
+        }),
+        request('/discover/tv', {
+          with_genres: 16,
+          sort_by: 'vote_average.desc',
+          'vote_count.gte': 150
+        })
       ]);
 
     const trending = (trendingRes.results || [])
@@ -183,13 +191,7 @@ window.CINELOOMTV_TMDB = (() => {
       return item;
     });
 
-    // Interleave animated movies & animated series for variety
-    const animated = [];
-    const maxAnim = Math.max(animMovies.length, animTv.length);
-    for (let i = 0; i < maxAnim; i += 1) {
-      if (animMovies[i]) animated.push(animMovies[i]);
-      if (animTv[i]) animated.push(animTv[i]);
-    }
+    const animated = dedupeItems([...animMovies, ...animTv]).sort((a, b) => b.rating - a.rating);
 
     return {
       trending,
@@ -197,16 +199,13 @@ window.CINELOOMTV_TMDB = (() => {
       topRatedMovies,
       popularSeries,
       topRatedSeries,
-      animated: dedupeItems(animated)
+      animated
     };
   }
 
   async function fetchCategoryPage(category, page = 1) {
     if (category === 'movie') {
-      const data = await request('/discover/movie', {
-        sort_by: 'popularity.desc',
-        page
-      });
+      const data = await request('/movie/top_rated', { page });
       return {
         items: (data.results || []).map((r) => normalizeItem(r, 'movie')),
         totalPages: Math.min(data.total_pages || 1, 500)
@@ -214,10 +213,7 @@ window.CINELOOMTV_TMDB = (() => {
     }
 
     if (category === 'series') {
-      const data = await request('/discover/tv', {
-        sort_by: 'popularity.desc',
-        page
-      });
+      const data = await request('/tv/top_rated', { page });
       return {
         items: (data.results || []).map((r) => normalizeItem(r, 'tv')),
         totalPages: Math.min(data.total_pages || 1, 500)
@@ -226,8 +222,18 @@ window.CINELOOMTV_TMDB = (() => {
 
     if (category === 'animation') {
       const [mData, tData] = await Promise.all([
-        request('/discover/movie', { with_genres: 16, sort_by: 'popularity.desc', page }),
-        request('/discover/tv', { with_genres: 16, sort_by: 'popularity.desc', page })
+        request('/discover/movie', {
+          with_genres: 16,
+          sort_by: 'vote_average.desc',
+          'vote_count.gte': 300,
+          page
+        }),
+        request('/discover/tv', {
+          with_genres: 16,
+          sort_by: 'vote_average.desc',
+          'vote_count.gte': 150,
+          page
+        })
       ]);
       const movies = (mData.results || []).map((r) => {
         const it = normalizeItem(r, 'movie');
@@ -241,14 +247,9 @@ window.CINELOOMTV_TMDB = (() => {
         it.isAnimation = true;
         return it;
       });
-      const interleaved = [];
-      const maxLen = Math.max(movies.length, shows.length);
-      for (let i = 0; i < maxLen; i += 1) {
-        if (movies[i]) interleaved.push(movies[i]);
-        if (shows[i]) interleaved.push(shows[i]);
-      }
+      const combined = dedupeItems([...movies, ...shows]).sort((a, b) => b.rating - a.rating);
       return {
-        items: dedupeItems(interleaved),
+        items: combined,
         totalPages: Math.min(Math.max(mData.total_pages || 1, tData.total_pages || 1), 500)
       };
     }
