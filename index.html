@@ -207,17 +207,18 @@
   <!-- Watch Page / Video Player Overlay (Native Phone/Browser Back returns to Home) -->
   <div id="player-modal" class="player-overlay" role="dialog" aria-modal="true" aria-label="Video Player" hidden>
     <div id="player-ambient" class="player-ambient" aria-hidden="true"></div>
+    <div id="lights-out-backdrop" class="lights-out-backdrop" hidden></div>
     <div class="player-shell" id="player-shell">
-      <div class="player-container">
+      <div class="player-container" id="player-container">
         <!-- 16:9 Rounded Video Frame -->
-        <div class="player-stage">
+        <div class="player-stage" id="player-stage">
           <video id="video-element" class="video-element" controls playsinline preload="metadata"></video>
           <iframe
             id="embed-element"
             class="embed-element"
-            title="CineloomTV Embed Player"
+            title="CineloomTV Player"
             allowfullscreen
-            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write; web-share"
             referrerpolicy="origin"
             hidden
           ></iframe>
@@ -237,11 +238,48 @@
           </div>
         </div>
 
-        <!-- Direct Video Controls Row (shown only for MP4/HLS) -->
+        <!-- Now Playing & Cinema Controls Bar -->
+        <div class="player-now-bar">
+          <div class="player-now-meta">
+            <div id="player-title" class="player-title"></div>
+            <div class="player-sub-row">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span id="player-active-server" class="active-server-pill">Server 1</span>
+              <span id="player-subtitle" class="player-subtitle"></span>
+            </div>
+          </div>
+
+          <div class="player-utility-btns">
+            <button id="btn-player-reload" class="util-btn" title="Reload stream" aria-label="Reload stream">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+              </svg>
+            </button>
+            <button id="btn-lights-out" class="util-btn" title="Lights Out mode" aria-label="Toggle Lights Out mode">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+              </svg>
+            </button>
+            <button id="btn-theater-mode" class="util-btn util-desktop-only" title="Theater width" aria-label="Toggle Theater width">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="5" width="20" height="14" rx="2"/>
+              </svg>
+            </button>
+            <button id="btn-player-fullscreen" class="util-btn" title="Fullscreen" aria-label="Fullscreen">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
+                <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Direct Video Controls Row (shown only for direct MP4/HLS) -->
         <div id="player-direct-bar" class="player-direct-bar" hidden>
           <div class="player-shortcuts">
             <button id="btn-skip-back" class="btn btn-secondary btn-sm">-10s</button>
             <button id="btn-skip-fwd" class="btn btn-secondary btn-sm">+10s</button>
+            <button id="btn-toggle-mute" class="btn btn-secondary btn-sm" aria-label="Toggle Mute">Sound On</button>
           </div>
           <select id="player-speed" class="select-input select-sm" aria-label="Playback speed">
             <option value="0.75">0.75x</option>
@@ -250,18 +288,6 @@
             <option value="1.5">1.5x</option>
             <option value="2">2x</option>
           </select>
-        </div>
-
-        <!-- Series Episode Bar -->
-        <div id="player-ep-nav" class="player-ep-bar" hidden>
-          <div class="player-ep-meta">
-            <div id="player-title" class="player-title"></div>
-            <div id="player-subtitle" class="player-subtitle"></div>
-          </div>
-          <div class="player-ep-btns">
-            <button id="btn-prev-ep" class="btn btn-secondary btn-sm">Prev Ep</button>
-            <button id="btn-next-ep" class="btn btn-primary btn-sm">Next Ep</button>
-          </div>
         </div>
 
         <!-- SERVERS Header -->
@@ -273,10 +299,8 @@
             </svg>
           </div>
           <div class="servers-header-actions">
-            <button id="btn-server-down" class="server-header-icon" title="Switch to next server" aria-label="Switch to next server" hidden>
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-              </svg>
+            <button id="btn-server-down" class="server-header-pill" title="Switch to next server" hidden>
+              Next Server
             </button>
             <button id="btn-player-info" class="server-header-icon" title="Title Details" aria-label="Title Details">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -289,16 +313,22 @@
         <!-- 2-Column Server Card Grid -->
         <div id="player-server-switcher" class="server-grid" role="group" aria-label="Video servers"></div>
 
-        <!-- Action Buttons Row (My List + Share) -->
+        <!-- Action Buttons Row (My List + Trailer + Share) -->
         <div class="player-action-row">
           <button id="player-watchlist-btn" class="action-card action-card-green">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
             </svg>
             <span>My List</span>
           </button>
+          <button id="player-trailer-btn" class="action-card action-card-amber">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9z" fill="currentColor" stroke="none"/>
+            </svg>
+            <span>Trailer</span>
+          </button>
           <button id="player-share-btn" class="action-card action-card-blue">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
               <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
             </svg>
@@ -313,6 +343,41 @@
             <strong>Tip:</strong> If a stream ever buffers or feels slow, simply switch to another server from the list above. Star <span class="tip-star">★</span> your favorite server so it always loads first!
           </p>
         </div>
+
+        <!-- Inline Series Episodes Selector (shown for TV Series) -->
+        <section id="player-ep-nav" class="player-episodes-section" hidden>
+          <div class="player-ep-header">
+            <div class="player-ep-heading-group">
+              <h3>Episodes</h3>
+              <select id="player-season-select" class="select-input select-sm" aria-label="Select season"></select>
+            </div>
+            <div class="player-ep-btns">
+              <button id="btn-prev-ep" class="btn btn-secondary btn-sm">Prev Ep</button>
+              <button id="btn-next-ep" class="btn btn-primary btn-sm">Next Ep</button>
+            </div>
+          </div>
+          <div id="player-episodes-list" class="player-episodes-list"></div>
+        </section>
+
+        <!-- Now Watching Info Card -->
+        <section id="player-info-card" class="player-info-card">
+          <img id="player-info-poster" class="player-info-poster" src="" alt="" />
+          <div class="player-info-body">
+            <div class="player-info-top">
+              <h3 id="player-info-title" class="player-info-title"></h3>
+              <span id="player-info-rating" class="rating-pill"></span>
+            </div>
+            <div id="player-info-genres" class="player-info-genres"></div>
+            <p id="player-info-overview" class="player-info-overview"></p>
+            <div id="player-info-credits" class="player-info-credits"></div>
+          </div>
+        </section>
+
+        <!-- More Like This Recommendations -->
+        <section id="player-recs-section" class="player-recs-section" hidden>
+          <h3 class="player-section-title">More Like This</h3>
+          <div id="player-recs-track" class="player-recs-track"></div>
+        </section>
       </div>
     </div>
   </div>
