@@ -161,6 +161,69 @@
     return state.myList.includes(id);
   }
 
+  function serializeItemForStorage(item) {
+    if (!item) return null;
+    return {
+      id: item.id,
+      tmdbId: item.tmdbId,
+      isTmdb: Boolean(item.isTmdb),
+      mediaType: item.mediaType,
+      type: item.type,
+      isAnimation: Boolean(item.isAnimation),
+      title: item.title,
+      year: item.year,
+      rating: item.rating,
+      duration: item.duration,
+      poster: item.poster,
+      backdrop: item.backdrop,
+      genres: Array.isArray(item.genres) ? item.genres : [],
+      overview: item.overview || '',
+      director: item.director || '—',
+      license: item.license || 'TMDB'
+    };
+  }
+
+  function recordWatchHistory(item, seasonIdx = 0, episodeIdx = 0) {
+    if (!item || !item.id) return;
+    const isSeries = Boolean(item.seasons?.length || item.mediaType === 'tv' || item.type === 'series');
+    const season = isSeries ? item.seasons?.[seasonIdx] : null;
+    const ep = Array.isArray(season?.episodes) ? season.episodes[episodeIdx] : null;
+    const prev = state.progress[item.id] || {};
+    const sameEpisode =
+      !isSeries || (prev.seasonIdx === seasonIdx && prev.episodeIdx === episodeIdx);
+
+    state.progress[item.id] = {
+      ...prev,
+      item: serializeItemForStorage(item),
+      isSeries,
+      seasonIdx: isSeries ? seasonIdx : 0,
+      seasonNumber: isSeries ? season?.seasonNumber ?? seasonIdx + 1 : 1,
+      episodeIdx: isSeries ? episodeIdx : 0,
+      episodeNumber: isSeries ? ep?.number ?? episodeIdx + 1 : 1,
+      episodeTitle: isSeries ? ep?.title || '' : '',
+      time: sameEpisode ? prev.time || 0 : 0,
+      duration: sameEpisode ? prev.duration || 0 : 0,
+      updatedAt: Date.now()
+    };
+
+    const entries = Object.entries(state.progress);
+    if (entries.length > 30) {
+      entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
+      state.progress = Object.fromEntries(entries.slice(0, 30));
+    }
+
+    saveJson(STORAGE_KEYS.PROGRESS, state.progress);
+  }
+
+  function removeFromWatchHistory(id) {
+    if (!state.progress[id]) return;
+    const title = state.progress[id]?.item?.title || findItemById(id)?.title;
+    delete state.progress[id];
+    saveJson(STORAGE_KEYS.PROGRESS, state.progress);
+    showToast(title ? `Removed “${title}” from Continue Watching` : 'Removed from Continue Watching');
+    renderCatalog();
+  }
+
   function findItemById(id) {
     const catItems = [
       ...state.categoryPages.movie.items,
@@ -172,6 +235,7 @@
       catItems.find((c) => c.id === id) ||
       (state.tmdbSearchResults || []).find((c) => c.id === id) ||
       state.myListItems[id] ||
+      state.progress[id]?.item ||
       null
     );
   }
@@ -313,9 +377,13 @@
     const sections = [];
 
     const continueItems = Object.entries(state.progress)
-      .filter(([, p]) => p && p.time > 3 && p.duration > 0 && p.time / p.duration < 0.96)
+      .filter(([, p]) => {
+        if (!p || !p.updatedAt) return false;
+        if (p.duration > 0 && p.time / p.duration >= 0.96) return false;
+        return true;
+      })
       .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
-      .map(([id]) => findItemById(id))
+      .map(([id, p]) => findItemById(id) || p.item)
       .filter(Boolean);
 
     if (continueItems.length) {
@@ -495,11 +563,24 @@
     card.setAttribute('aria-label', `${item.title} (${item.year})`);
 
     const prog = state.progress[item.id];
+    const isResumeCard = Boolean(showProgress && prog);
     const pct =
-      showProgress && prog && prog.duration > 0
+      isResumeCard && prog.duration > 0
         ? Math.min(100, Math.round((prog.time / prog.duration) * 100))
         : 0;
     const saved = isInMyList(item.id);
+    const resumeBadgeText = isResumeCard
+      ? prog.isSeries
+        ? `S${prog.seasonNumber || 1} · E${prog.episodeNumber || 1}`
+        : 'Resume'
+      : '';
+    const subLeft =
+      isResumeCard && prog.isSeries
+        ? prog.episodeTitle
+          ? `S${prog.seasonNumber || 1} E${prog.episodeNumber || 1} · ${prog.episodeTitle}`
+          : `Season ${prog.seasonNumber || 1} · Episode ${prog.episodeNumber || 1}`
+        : `${item.year} · ${item.genres[0] || ''}`;
+    const subRight = isResumeCard ? (prog.isSeries ? 'Resume' : 'Continue') : item.duration;
 
     card.innerHTML = `
       <div class="card-poster-wrap">
@@ -513,11 +594,16 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           </span>
         </div>
-        <button class="card-bookmark-btn ${saved ? 'saved' : ''}" aria-label="${saved ? 'Remove from My List' : 'Add to My List'}" title="${saved ? 'Remove from My List' : 'Add to My List'}">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="${saved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2">
-            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
-          </svg>
-        </button>
+        ${
+          isResumeCard
+            ? `<span class="card-resume-badge">${escapeHtml(resumeBadgeText)}</span>
+               <button class="card-remove-btn" aria-label="Remove from Continue Watching" title="Remove from Continue Watching">&times;</button>`
+            : `<button class="card-bookmark-btn ${saved ? 'saved' : ''}" aria-label="${saved ? 'Remove from My List' : 'Add to My List'}" title="${saved ? 'Remove from My List' : 'Add to My List'}">
+                 <svg width="14" height="14" viewBox="0 0 24 24" fill="${saved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2">
+                   <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+                 </svg>
+               </button>`
+        }
         ${
           pct > 1
             ? `<div class="card-progress-bar"><div class="card-progress-fill" style="width:${pct}%"></div></div>`
@@ -527,22 +613,41 @@
       <div class="card-info">
         <h3 class="card-title">${escapeHtml(item.title)}</h3>
         <div class="card-sub">
-          <span>${item.year} · ${escapeHtml(item.genres[0] || '')}</span>
-          <span>${escapeHtml(item.duration)}</span>
+          <span>${escapeHtml(subLeft)}</span>
+          <span>${escapeHtml(subRight)}</span>
         </div>
       </div>
     `;
 
-    card.querySelector('.card-bookmark-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleMyList(item.id, item);
-    });
+    const bookmarkBtn = card.querySelector('.card-bookmark-btn');
+    if (bookmarkBtn) {
+      bookmarkBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleMyList(item.id, item);
+      });
+    }
 
-    card.addEventListener('click', () => openDetail(item));
+    const removeBtn = card.querySelector('.card-remove-btn');
+    if (removeBtn) {
+      removeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeFromWatchHistory(item.id);
+      });
+    }
+
+    const activateCard = () => {
+      if (isResumeCard) {
+        openPlayer(item, prog.seasonIdx || 0, prog.episodeIdx || 0);
+      } else {
+        openDetail(item);
+      }
+    };
+
+    card.addEventListener('click', activateCard);
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        openDetail(item);
+        activateCard();
       }
     });
     return card;
@@ -576,13 +681,18 @@
       return;
     }
 
+    const savedProg = state.progress[item.id];
     eps.forEach((ep, epIdx) => {
+      const isLastWatched =
+        Boolean(savedProg?.isSeries) &&
+        savedProg.seasonIdx === seasonIdx &&
+        savedProg.episodeIdx === epIdx;
       const btn = document.createElement('button');
-      btn.className = 'episode-item';
+      btn.className = `episode-item${isLastWatched ? ' watched' : ''}`;
       btn.innerHTML = `
         <span class="episode-num">${ep.number}</span>
         <div class="episode-info">
-          <div class="episode-title">${escapeHtml(ep.title)}</div>
+          <div class="episode-title">${escapeHtml(ep.title)}${isLastWatched ? '<span class="episode-watched-badge">Last watched</span>' : ''}</div>
           <div class="episode-desc">${escapeHtml(ep.overview)}</div>
         </div>
         <span class="meta-text">${escapeHtml(ep.duration)}</span>
@@ -614,23 +724,43 @@
   }
 
   // Detail Modal
-  function openDetail(item, { skipHistory = false, initialSeasonIdx = 0 } = {}) {
+  function openDetail(item, { skipHistory = false, initialSeasonIdx = null } = {}) {
     state.activeDetail = item;
     dom.detailHero.style.backgroundImage = `url("${item.backdrop}")`;
     dom.detailTitle.textContent = item.title;
     refreshDetailMeta(item);
 
     updateDetailListButton(item.id);
+    const savedProg = state.progress[item.id];
+    const playIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+    if (savedProg) {
+      const resumeLabel = savedProg.isSeries
+        ? `Resume S${savedProg.seasonNumber || 1} · E${savedProg.episodeNumber || 1}`
+        : 'Resume';
+      dom.detailPlayBtn.innerHTML = `${playIcon} ${escapeHtml(resumeLabel)}`;
+    } else {
+      dom.detailPlayBtn.innerHTML = `${playIcon} Play Now`;
+    }
     dom.detailPlayBtn.onclick = () => {
-      const selectedSeasonIdx =
-        item.seasons && item.seasons.length ? Number(dom.detailSeasonSelect.value) || 0 : 0;
+      const latestProg = state.progress[item.id];
+      const startSeasonIdx = latestProg
+        ? latestProg.seasonIdx || 0
+        : item.seasons && item.seasons.length
+        ? Number(dom.detailSeasonSelect.value) || 0
+        : 0;
+      const startEpIdx = latestProg ? latestProg.episodeIdx || 0 : 0;
       closeDetail({ skipHistory: true });
-      openPlayer(item, selectedSeasonIdx, 0);
+      openPlayer(item, startSeasonIdx, startEpIdx);
     };
     dom.detailTrailerBtn.onclick = () => openTrailer(item);
     dom.detailListBtn.onclick = () => toggleMyList(item.id, item);
 
-    let desiredSeasonIdx = initialSeasonIdx;
+    let desiredSeasonIdx =
+      initialSeasonIdx !== null
+        ? initialSeasonIdx
+        : savedProg?.isSeries
+        ? savedProg.seasonIdx || 0
+        : 0;
     const setupSeasonsUi = () => {
       if (item.seasons && item.seasons.length) {
         dom.detailEpisodesWrap.hidden = false;
@@ -1138,6 +1268,7 @@
     updatePlayerWatchlistButton();
 
     dom.playerTitle.textContent = item.title;
+    recordWatchHistory(item, seasonIdx, episodeIdx);
     if (item.seasons) {
       updatePlayerEpisodeHeader(item, seasonIdx, episodeIdx);
       const season = item.seasons[seasonIdx];
@@ -1150,6 +1281,7 @@
             state.player.episodeIdx === episodeIdx
           ) {
             updatePlayerEpisodeHeader(item, seasonIdx, episodeIdx);
+            recordWatchHistory(item, seasonIdx, episodeIdx);
           }
         });
       }
@@ -1362,9 +1494,12 @@
   }
 
   function saveCurrentProgress() {
-    const { item } = state.player;
-    if (!item || !dom.videoEl.duration || Number.isNaN(dom.videoEl.duration)) return;
+    const { item, seasonIdx, episodeIdx } = state.player;
+    if (!item) return;
+    recordWatchHistory(item, seasonIdx, episodeIdx);
+    if (!dom.videoEl.duration || Number.isNaN(dom.videoEl.duration)) return;
     state.progress[item.id] = {
+      ...state.progress[item.id],
       time: dom.videoEl.currentTime,
       duration: dom.videoEl.duration,
       updatedAt: Date.now()
