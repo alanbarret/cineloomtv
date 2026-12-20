@@ -589,7 +589,7 @@
       `;
       btn.addEventListener('click', () => {
         closeDetail({ skipHistory: true });
-        openPlayer(item, seasonIdx, epIdx, { replaceHistory: true });
+        openPlayer(item, seasonIdx, epIdx);
       });
       dom.detailEpisodesList.appendChild(btn);
     });
@@ -614,7 +614,7 @@
   }
 
   // Detail Modal
-  function openDetail(item) {
+  function openDetail(item, { skipHistory = false, initialSeasonIdx = 0 } = {}) {
     state.activeDetail = item;
     dom.detailHero.style.backgroundImage = `url("${item.backdrop}")`;
     dom.detailTitle.textContent = item.title;
@@ -622,20 +622,28 @@
 
     updateDetailListButton(item.id);
     dom.detailPlayBtn.onclick = () => {
+      const selectedSeasonIdx =
+        item.seasons && item.seasons.length ? Number(dom.detailSeasonSelect.value) || 0 : 0;
       closeDetail({ skipHistory: true });
-      openPlayer(item, 0, 0, { replaceHistory: true });
+      openPlayer(item, selectedSeasonIdx, 0);
     };
     dom.detailTrailerBtn.onclick = () => openTrailer(item);
     dom.detailListBtn.onclick = () => toggleMyList(item.id, item);
 
+    let desiredSeasonIdx = initialSeasonIdx;
     const setupSeasonsUi = () => {
       if (item.seasons && item.seasons.length) {
         dom.detailEpisodesWrap.hidden = false;
         dom.detailSeasonSelect.innerHTML = item.seasons
           .map((s, idx) => `<option value="${idx}">Season ${s.seasonNumber}</option>`)
           .join('');
-        dom.detailSeasonSelect.onchange = (e) => renderDetailEpisodes(item, Number(e.target.value));
-        renderDetailEpisodes(item, 0);
+        const safeIdx = Math.max(0, Math.min(desiredSeasonIdx, item.seasons.length - 1));
+        dom.detailSeasonSelect.value = String(safeIdx);
+        dom.detailSeasonSelect.onchange = (e) => {
+          desiredSeasonIdx = Number(e.target.value);
+          renderDetailEpisodes(item, desiredSeasonIdx);
+        };
+        renderDetailEpisodes(item, safeIdx);
       } else {
         dom.detailEpisodesWrap.hidden = true;
       }
@@ -667,7 +675,9 @@
 
     dom.detailModal.hidden = false;
     document.body.style.overflow = 'hidden';
-    history.pushState({ view: state.view, modal: 'detail', itemId: item.id }, '', `#title/${item.id}`);
+    if (!skipHistory) {
+      history.pushState({ view: state.view, modal: 'detail', itemId: item.id }, '', `#title/${item.id}`);
+    }
   }
 
   function updateDetailListButton(id) {
@@ -685,7 +695,7 @@
     if (dom.playerModal.hidden) document.body.style.overflow = '';
   }
 
-  // Ad-Free Video Player (MP4 + HLS via hls.js + Configured Embeds + Auto Failover + Up Next)
+  // Video Player (MP4 + HLS via hls.js + Configured Embeds + Auto Failover + Up Next)
   function openPlayer(item, seasonIdx = 0, episodeIdx = 0, { replaceHistory = false } = {}) {
     state.player.item = item;
     state.player.seasonIdx = seasonIdx;
@@ -698,6 +708,9 @@
     if (replaceHistory) {
       history.replaceState(nextState, '', `#watch/${item.id}`);
     } else {
+      if (history.state?.modal !== 'detail') {
+        history.pushState({ view: state.view, modal: 'detail', itemId: item.id }, '', `#title/${item.id}`);
+      }
       history.pushState(nextState, '', `#watch/${item.id}`);
     }
     bumpPlayerActivity();
@@ -1006,6 +1019,111 @@
     }
   }
 
+  async function ensureSeasonEpisodesLoaded(item, seasonIdx) {
+    const season = item?.seasons?.[seasonIdx];
+    if (!season) return [];
+    if (Array.isArray(season.episodes)) return season.episodes;
+    if (item.isTmdb && window.CINELOOMTV_TMDB.isConfigured()) {
+      try {
+        const eps = await window.CINELOOMTV_TMDB.fetchSeasonEpisodes(item.tmdbId, season.seasonNumber);
+        season.episodes = eps;
+        return eps;
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  function getNextEpisodeTarget(item, seasonIdx, episodeIdx) {
+    if (!item?.seasons?.length) return null;
+    const season = item.seasons[seasonIdx];
+    if (!season) return null;
+    const epCount = Array.isArray(season.episodes) ? season.episodes.length : season.episodeCount || 0;
+    if (epCount > 0 && episodeIdx < epCount - 1) {
+      return { seasonIdx, episodeIdx: episodeIdx + 1, isNextSeason: false };
+    }
+    for (let sIdx = seasonIdx + 1; sIdx < item.seasons.length; sIdx += 1) {
+      const cand = item.seasons[sIdx];
+      const candCount = Array.isArray(cand.episodes) ? cand.episodes.length : cand.episodeCount ?? 1;
+      if (candCount > 0) {
+        return { seasonIdx: sIdx, episodeIdx: 0, isNextSeason: true };
+      }
+    }
+    return null;
+  }
+
+  function getPrevEpisodeTarget(item, seasonIdx, episodeIdx) {
+    if (!item?.seasons?.length) return null;
+    if (episodeIdx > 0) {
+      return { seasonIdx, episodeIdx: episodeIdx - 1, isPrevSeason: false };
+    }
+    for (let sIdx = seasonIdx - 1; sIdx >= 0; sIdx -= 1) {
+      const cand = item.seasons[sIdx];
+      const candCount = Array.isArray(cand.episodes) ? cand.episodes.length : cand.episodeCount ?? 1;
+      if (candCount > 0) {
+        return { seasonIdx: sIdx, episodeIdx: Math.max(0, candCount - 1), isPrevSeason: true };
+      }
+    }
+    return null;
+  }
+
+  function updatePlayerEpisodeHeader(item, seasonIdx, episodeIdx) {
+    const season = item.seasons?.[seasonIdx];
+    const ep = Array.isArray(season?.episodes) ? season.episodes[episodeIdx] : null;
+    dom.playerSubtitle.textContent = ep
+      ? `S${season.seasonNumber} · E${ep.number} — ${ep.title}`
+      : `Season ${season?.seasonNumber ?? 1} · Episode ${episodeIdx + 1}`;
+    const prevTarget = getPrevEpisodeTarget(item, seasonIdx, episodeIdx);
+    const nextTarget = getNextEpisodeTarget(item, seasonIdx, episodeIdx);
+    dom.playerEpNav.hidden = !prevTarget && !nextTarget;
+    dom.btnPrevEp.disabled = !prevTarget;
+    dom.btnNextEp.disabled = !nextTarget;
+    dom.btnNextEp.textContent = nextTarget?.isNextSeason ? 'Next Season' : 'Next Ep';
+  }
+
+  async function goToNextEpisode() {
+    const { item, seasonIdx, episodeIdx } = state.player;
+    if (!item?.seasons?.length) return;
+    const target = getNextEpisodeTarget(item, seasonIdx, episodeIdx);
+    if (!target) return;
+
+    const targetSeason = item.seasons[target.seasonIdx];
+    if (!Array.isArray(targetSeason.episodes)) {
+      await ensureSeasonEpisodesLoaded(item, target.seasonIdx);
+      if (state.player.item?.id !== item.id) return;
+    }
+
+    if (target.isNextSeason) {
+      showToast(`Season ${targetSeason.seasonNumber} · Episode 1`);
+    }
+
+    state.player.seasonIdx = target.seasonIdx;
+    state.player.episodeIdx = target.episodeIdx;
+    state.player.sourceIdx = 0;
+    loadCurrentMedia();
+  }
+
+  async function goToPrevEpisode() {
+    const { item, seasonIdx, episodeIdx } = state.player;
+    if (!item?.seasons?.length) return;
+    const target = getPrevEpisodeTarget(item, seasonIdx, episodeIdx);
+    if (!target) return;
+
+    let nextEpIdx = target.episodeIdx;
+    if (target.isPrevSeason) {
+      const eps = await ensureSeasonEpisodesLoaded(item, target.seasonIdx);
+      if (state.player.item?.id !== item.id) return;
+      if (eps.length > 0) nextEpIdx = eps.length - 1;
+      showToast(`Season ${item.seasons[target.seasonIdx].seasonNumber} · Episode ${nextEpIdx + 1}`);
+    }
+
+    state.player.seasonIdx = target.seasonIdx;
+    state.player.episodeIdx = nextEpIdx;
+    state.player.sourceIdx = 0;
+    loadCurrentMedia();
+  }
+
   function loadCurrentMedia() {
     cancelUpNext();
     clearSourceTimeout();
@@ -1021,14 +1139,20 @@
 
     dom.playerTitle.textContent = item.title;
     if (item.seasons) {
+      updatePlayerEpisodeHeader(item, seasonIdx, episodeIdx);
       const season = item.seasons[seasonIdx];
-      const ep = Array.isArray(season?.episodes) ? season.episodes[episodeIdx] : null;
-      dom.playerSubtitle.textContent = ep
-        ? `S${season.seasonNumber} · E${ep.number} — ${ep.title}`
-        : `Season ${season?.seasonNumber ?? 1} · Episode ${episodeIdx + 1}`;
-      dom.playerEpNav.hidden = !Array.isArray(season?.episodes) || season.episodes.length <= 1;
-      dom.btnPrevEp.disabled = episodeIdx <= 0;
-      dom.btnNextEp.disabled = !Array.isArray(season?.episodes) || episodeIdx >= season.episodes.length - 1;
+      if (season && !Array.isArray(season.episodes)) {
+        ensureSeasonEpisodesLoaded(item, seasonIdx).then(() => {
+          if (
+            !dom.playerModal.hidden &&
+            state.player.item?.id === item.id &&
+            state.player.seasonIdx === seasonIdx &&
+            state.player.episodeIdx === episodeIdx
+          ) {
+            updatePlayerEpisodeHeader(item, seasonIdx, episodeIdx);
+          }
+        });
+      }
     } else {
       dom.playerSubtitle.textContent = `${item.year} · ${item.genres.join(' / ')}`;
       dom.playerEpNav.hidden = true;
@@ -1139,14 +1263,18 @@
   }
 
   function startUpNextIfAvailable() {
-    const season = state.player.item?.seasons?.[state.player.seasonIdx];
-    if (!season) return;
-    const nextIdx = state.player.episodeIdx + 1;
-    if (nextIdx >= season.episodes.length) return;
+    const { item, seasonIdx, episodeIdx } = state.player;
+    const target = getNextEpisodeTarget(item, seasonIdx, episodeIdx);
+    if (!target) return;
 
-    const nextEp = season.episodes[nextIdx];
+    const targetSeason = item.seasons[target.seasonIdx];
+    const nextEp = Array.isArray(targetSeason?.episodes) ? targetSeason.episodes[target.episodeIdx] : null;
     let remaining = 5;
-    dom.upNextTitle.textContent = `E${nextEp.number} · ${nextEp.title}`;
+    dom.upNextTitle.textContent = target.isNextSeason
+      ? `S${targetSeason.seasonNumber} · E1${nextEp ? ` — ${nextEp.title}` : ''}`
+      : nextEp
+      ? `E${nextEp.number} · ${nextEp.title}`
+      : `Season ${targetSeason.seasonNumber} · Episode ${target.episodeIdx + 1}`;
     dom.upNextSec.textContent = String(remaining);
     dom.upNextCard.hidden = false;
 
@@ -1157,9 +1285,7 @@
       dom.upNextSec.textContent = String(Math.max(0, remaining));
       if (remaining <= 0) {
         cancelUpNext();
-        state.player.episodeIdx = nextIdx;
-        state.player.sourceIdx = 0;
-        loadCurrentMedia();
+        goToNextEpisode();
       }
     }, 1000);
   }
@@ -1267,6 +1393,8 @@
   window.addEventListener('popstate', (e) => {
     const targetView = e.state?.view || 'home';
     const targetModal = e.state?.modal || null;
+    const prevPlayerItem = !dom.playerModal.hidden ? state.player.item : null;
+    const prevPlayerSeasonIdx = state.player.seasonIdx;
 
     if (!dom.trailerModal.hidden && targetModal !== 'trailer') {
       closeTrailer({ fromPopstate: true });
@@ -1276,6 +1404,16 @@
     }
     if (!dom.detailModal.hidden && targetModal !== 'detail') {
       closeDetail({ fromPopstate: true });
+    }
+
+    if (targetModal === 'detail' && dom.detailModal.hidden) {
+      const detailItem =
+        (prevPlayerItem && (!e.state?.itemId || prevPlayerItem.id === e.state.itemId) ? prevPlayerItem : null) ||
+        (e.state?.itemId ? findItemById(e.state.itemId) : null);
+      if (detailItem) {
+        const seasonIdx = prevPlayerItem && prevPlayerItem.id === detailItem.id ? prevPlayerSeasonIdx : 0;
+        openDetail(detailItem, { skipHistory: true, initialSeasonIdx: seasonIdx });
+      }
     }
 
     if (state.view !== targetView || state.query) {
@@ -1354,8 +1492,13 @@
   dom.btnPlayerInfo.addEventListener('click', () => {
     const item = state.player.item;
     if (!item) return;
+    if (history.state?.modal === 'player') {
+      history.back();
+      return;
+    }
+    const seasonIdx = state.player.seasonIdx;
     closePlayer({ fromPopstate: true });
-    openDetail(item);
+    openDetail(item, { initialSeasonIdx: seasonIdx });
   });
   dom.playerWatchlistBtn.addEventListener('click', () => {
     const item = state.player.item;
@@ -1399,19 +1542,10 @@
   });
 
   dom.btnPrevEp.addEventListener('click', () => {
-    if (state.player.episodeIdx > 0) {
-      state.player.episodeIdx -= 1;
-      state.player.sourceIdx = 0;
-      loadCurrentMedia();
-    }
+    goToPrevEpisode();
   });
   dom.btnNextEp.addEventListener('click', () => {
-    const season = state.player.item?.seasons?.[state.player.seasonIdx];
-    if (season && Array.isArray(season.episodes) && state.player.episodeIdx < season.episodes.length - 1) {
-      state.player.episodeIdx += 1;
-      state.player.sourceIdx = 0;
-      loadCurrentMedia();
-    }
+    goToNextEpisode();
   });
 
   dom.upNextCancel.addEventListener('click', cancelUpNext);
